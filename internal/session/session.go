@@ -21,7 +21,6 @@ import (
 	frameworksymfony "github.com/Tusk-PHP/lsp/internal/framework/symfony"
 	"github.com/Tusk-PHP/lsp/internal/hover"
 	"github.com/Tusk-PHP/lsp/internal/inlayhint"
-	"github.com/Tusk-PHP/lsp/internal/models"
 	"github.com/Tusk-PHP/lsp/internal/symbols"
 	"github.com/Tusk-PHP/lsp/internal/workspace"
 )
@@ -49,13 +48,11 @@ func (o Options) logger() *log.Logger {
 type Session struct {
 	ws         *workspace.Bootstrapped
 	diag       *diagnostics.Provider
-	views      *frameworklaravel.Views
 	providers  *frameworklaravel.Providers
 	components *frameworklaravel.Components
 	blade      *blade.Features
 	viewTypes  *frameworklaravel.ViewTypes
 
-	translations        *frameworklaravel.TranslationResolver
 	symfonyTranslations *frameworksymfony.TranslationResolver
 	completion          *completion.Provider
 	hover               *hover.Provider
@@ -81,11 +78,10 @@ func New(ws *workspace.Bootstrapped, opts Options) *Session {
 	s.diag.BuilderMemberChecker = diagnostics.NewIndexMemberChecker(ws.Index, ws.SchemaIsLive)
 	s.diag.Profile = ws.Profile
 
-	s.views = frameworklaravel.NewViews(ws.RootPath)
 	s.providers = frameworklaravel.NewProviders(ws.RootPath, ws.Index)
-	s.views.SetProviders(s.providers)
+	ws.Views.SetProviders(s.providers)
 	s.components = frameworklaravel.NewComponents(ws.RootPath, ws.Index, s.providers, read)
-	s.blade = &blade.Features{Views: s.views, Components: s.components, Read: read, Custom: s.providers.Custom}
+	s.blade = &blade.Features{Views: ws.Views, Components: s.components, Read: read, Custom: s.providers.Custom}
 	s.diag.Blade = s.blade
 	if ws.ViewData != nil {
 		s.viewTypes = &frameworklaravel.ViewTypes{
@@ -97,22 +93,20 @@ func New(ws *workspace.Bootstrapped, opts Options) *Session {
 		s.diag.ViewTypes = s.viewTypes
 	}
 
-	s.translations = frameworklaravel.NewTranslationResolver(ws.RootPath)
 	s.symfonyTranslations = frameworksymfony.NewTranslationResolver(ws.RootPath)
-	arrays := models.NewFrameworkArrayResolver(ws.Index, ws.RootPath, ws.Framework)
 
 	s.completion = completion.NewProvider(ws.Index, ws.Container, ws.Framework)
-	s.completion.SetArrayResolver(arrays)
+	s.completion.SetArrayResolver(ws.ArrayKeys)
 	if ws.RouteIndex != nil {
 		s.completion.SetLaravelRouteIndex(ws.RouteIndex)
 	}
-	s.completion.SetViewResolver(s.views)
-	s.completion.SetTranslationResolver(s.translations)
+	s.completion.SetViewResolver(ws.Views)
+	s.completion.SetTranslationResolver(ws.Translations)
 	s.completion.SetSymfonyTranslationResolver(s.symfonyTranslations)
 	s.completion.SetSymfonyCommands(ws.SymfonyCommands)
 
 	s.hover = hover.NewProvider(ws.Index, ws.Container, ws.Framework)
-	s.hover.SetArrayResolver(arrays)
+	s.hover.SetArrayResolver(ws.ArrayKeys)
 
 	s.inlayHint = inlayhint.NewProvider(ws.Index, ws.Container)
 
@@ -120,8 +114,8 @@ func New(ws *workspace.Bootstrapped, opts Options) *Session {
 	if ws.RouteIndex != nil {
 		s.analyzer.SetLaravelRouteIndex(ws.RouteIndex)
 	}
-	s.analyzer.SetViewResolver(s.views)
-	s.analyzer.SetTranslationResolver(s.translations)
+	s.analyzer.SetViewResolver(ws.Views)
+	s.analyzer.SetTranslationResolver(ws.Translations)
 	s.analyzer.SetSymfonyTranslationResolver(s.symfonyTranslations)
 	s.analyzer.SetSymfonyCommands(ws.SymfonyCommands)
 	s.SetConfig(cfg)
@@ -250,7 +244,7 @@ func (s *Session) Analyzer() *analyzer.Analyzer { return s.analyzer }
 
 // Views resolves Laravel view names, with the project's registered
 // namespaces.
-func (s *Session) Views() *frameworklaravel.Views { return s.views }
+func (s *Session) Views() *frameworklaravel.Views { return s.ws.Views }
 
 // BladeProviders are what the project's service providers register with
 // Blade.
