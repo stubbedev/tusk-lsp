@@ -3,10 +3,13 @@ package sourcectx
 import (
 	"sort"
 
+	"github.com/Tusk-PHP/lsp/internal/parser"
 	"github.com/Tusk-PHP/lsp/internal/php/lexer"
 	phpparser "github.com/Tusk-PHP/lsp/internal/php/parser"
 	"github.com/Tusk-PHP/lsp/internal/php/token"
 	"github.com/Tusk-PHP/lsp/internal/protocol"
+	"github.com/Tusk-PHP/lsp/internal/resolve"
+	"github.com/Tusk-PHP/lsp/internal/symbols"
 )
 
 // The functions here read a document's code tokens: its tokens without
@@ -231,4 +234,166 @@ func callTokensAt(tokens []lexer.Token, off uint32) (callTokens, bool) {
 		}
 	}
 	return callTokens{}, false
+}
+
+// StringArgument is the quoted string the cursor is in, passed as an
+// argument to a call. Class is the class name as written before `::` for a
+// static call (`Env::get`), empty otherwise. Content is the range of the
+// string's text between the quotes on the line it starts, Partial the text
+// before the cursor.
+type StringArgument struct {
+	Callee   *CursorContext
+	Class    string
+	Argument int
+	Content  protocol.Range
+	Text     string
+	Partial  string
+}
+
+// StringArgumentAt returns the string the cursor is in when it is itself an
+// argument of a call, read from the tokens: in `env('APP_|')` it is argument
+// 0 of env, in `env(['APP_|'])` or `env('A' . 'B|')` there is none.
+func (d *Document) StringArgumentAt(pos protocol.Position) (StringArgument, bool) {
+	tokens := d.codeTokens()
+	off := d.offset(pos)
+	content, quote, ok := d.stringAt(tokens, off)
+	if !ok || off < content.start || d.Position(content.start).Line != pos.Line {
+		return StringArgument{}, false
+	}
+	if prev := quote - 1; prev < 0 || tokens[prev].Kind != token.LeftParen && tokens[prev].Kind != token.Comma {
+		return StringArgument{}, false
+	}
+	found, ok := callTokensAt(tokens, off)
+	if !ok || !isName(tokens, found.callee) {
+		return StringArgument{}, false
+	}
+	callee := d.At(d.Position(tokens[found.callee].Start))
+	if callee == nil {
+		return StringArgument{}, false
+	}
+	return StringArgument{
+		Callee:   callee,
+		Class:    staticClassBefore(tokens, found.callee, d.source),
+		Argument: found.argument,
+		Content:  protocol.Range{Start: d.Position(content.start), End: d.Position(content.end)},
+		Text:     d.source[content.start:content.end],
+		Partial:  d.source[content.start:off],
+	}, true
+}
+
+// Called names what the call the string is passed to runs: the fully
+// qualified function of a function call, or the fully qualified class and
+// the method of a static call. All three are empty for any other call.
+func (a StringArgument) Called(index *symbols.Index) (function, class, method string) {
+	callee := a.Callee
+	if callee.FunctionCall {
+		return resolve.CalledFunctionFQN(index, callee.SymbolText, callee.File.Namespace, callee.File.Uses), "", ""
+	}
+	if a.Class == "" {
+		return "", "", ""
+	}
+	return "", parser.ResolveImportedName(a.Class, callee.File.Namespace, callee.File.Uses, "class"), callee.SymbolText
+}
+
+// stringRange is the text a string's quotes enclose, as byte offsets.
+type stringRange struct {
+	start, end uint32
+}
+
+// stringAt is the string the cursor at off is in: its text, clipped to the
+// line it starts on, and the index of the token before the quote that opens
+// it. An interpolated string and one the file never closes count, so a key
+// being written reads as the text so far.
+func (d *Document) stringAt(tokens []lexer.Token, off uint32) (stringRange, int, bool) {
+	i := sort.Search(len(tokens), func(i int) bool { return tokens[i].End > off })
+	if i == len(tokens) {
+		return stringRange{}, 0, false
+	}
+	switch tok := tokens[i]; tok.Kind {
+	case token.ConstantString:
+		end := tok.End
+		if text := tok.Text(d.source); len(text) >= 2 && text[len(text)-1] == text[0] {
+			end--
+		}
+		return d.onLine(stringRange{tok.Start + 1, end}), i, true
+	case token.DoubleQuote:
+		// The cursor is on a quote: only `""` is a string with nothing in it.
+		if i > 0 && tokens[i-1].Kind == token.DoubleQuote {
+			return stringRange{tok.Start, tok.Start}, i - 1, true
+		}
+		return stringRange{}, 0, false
+	case token.EncapsedAndWhitespace:
+		open := d.openingQuote(tokens, i)
+		if open < 0 {
+			return d.onLine(stringRange{tok.Start + 1, tok.End}), i, true
+		}
+		return d.onLine(stringRange{tokens[open].End, d.closingQuote(tokens, open)}), open, true
+	}
+	return stringRange{}, 0, false
+}
+
+// openingQuote is the DoubleQuote token that opens the interpolated string
+// the part tokens[i] belongs to, or -1 when the part is a literal the file
+// never closes.
+func (d *Document) openingQuote(tokens []lexer.Token, part int) int {
+	if text := tokens[part].Text(d.source); part == 0 || tokens[part-1].Kind != token.DoubleQuote && (text[0] == '\'' || text[0] == '"') {
+		return -1
+	}
+	for i := part - 1; i >= 0; i-- {
+		if tokens[i].Kind == token.DoubleQuote {
+			return i
+		}
+	}
+	return -1
+}
+
+// closingQuote is where the interpolated string the DoubleQuote token at
+// open ends: its closing quote's start, or the end of its last part when the
+// file never closes it. Quotes inside `{$…}` belong to another string.
+func (d *Document) closingQuote(tokens []lexer.Token, open int) uint32 {
+	last, depth := tokens[open].End, 0
+	for i := open + 1; i < len(tokens); i++ {
+		switch tokens[i].Kind {
+		case token.CurlyOpen, token.DollarOpenCurlyBraces:
+			depth++
+		case token.RightBrace:
+			if depth > 0 {
+				depth--
+			}
+		case token.DoubleQuote:
+			if depth == 0 {
+				return tokens[i].Start
+			}
+		}
+		last = tokens[i].End
+	}
+	return last
+}
+
+// onLine clips r to the end of the line its text starts on.
+func (d *Document) onLine(r stringRange) stringRange {
+	return stringRange{r.start, min(r.end, d.lineEnd(d.Position(r.start).Line))}
+}
+
+// lineEnd is the offset of the end of the document's line i, its newline
+// excluded.
+func (d *Document) lineEnd(i int) uint32 {
+	if i+1 < len(d.offsets) {
+		return d.offsets[i+1] - 1
+	}
+	return uint32(len(d.source))
+}
+
+// staticClassBefore is the class name written before the `::` of the static
+// call the name token at name ends, "" for any other call.
+func staticClassBefore(tokens []lexer.Token, name int, source string) string {
+	colons := name - 1
+	if colons < 0 || tokens[colons].Kind != token.DoubleColon {
+		return ""
+	}
+	class := colons - 1
+	if class < 0 || !isName(tokens, class) {
+		return ""
+	}
+	return tokens[class].Text(source)
 }

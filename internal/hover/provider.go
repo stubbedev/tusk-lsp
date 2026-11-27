@@ -9,6 +9,7 @@ import (
 	"github.com/Tusk-PHP/lsp/internal/config"
 	"github.com/Tusk-PHP/lsp/internal/container"
 	"github.com/Tusk-PHP/lsp/internal/coverage"
+	frameworklaravel "github.com/Tusk-PHP/lsp/internal/framework/laravel"
 	"github.com/Tusk-PHP/lsp/internal/models"
 	"github.com/Tusk-PHP/lsp/internal/parser"
 	"github.com/Tusk-PHP/lsp/internal/php/ast"
@@ -25,6 +26,7 @@ type Provider struct {
 	engine        *resolve.Engine
 	framework     string
 	arrayResolver *models.FrameworkArrayResolver
+	envKeys       *frameworklaravel.EnvKeys
 	cfg           atomic.Pointer[config.Config]
 	coverage      *coverage.Store
 }
@@ -43,6 +45,10 @@ func (p *Provider) SetArrayResolver(resolver *models.FrameworkArrayResolver) {
 	p.arrayResolver = resolver
 }
 
+func (p *Provider) SetEnvKeys(keys *frameworklaravel.EnvKeys) {
+	p.envKeys = keys
+}
+
 // SetConfig stores the server config so hover can read live settings (e.g.
 // PHPManualLocale) at request time rather than at construction time, which
 // allows config reloads to take effect without rebuilding the provider.
@@ -51,9 +57,15 @@ func (p *Provider) SetConfig(cfg *config.Config) {
 }
 
 func (p *Provider) GetHover(uri, source string, pos protocol.Position) *protocol.Hover {
-	ctx := sourcectx.Analyze(p.index, uri, source, pos)
+	doc := sourcectx.IndexedDocument(p.index, uri, source)
+	ctx := doc.At(pos)
 	if ctx == nil {
 		return nil
+	}
+	if p.framework == "laravel" && p.envKeys != nil {
+		if arg, ok := doc.StringArgumentAt(pos); ok && arg.Argument == 0 && frameworklaravel.ReadsEnv(arg.Called(p.index)) {
+			return &protocol.Hover{Contents: protocol.MarkupContent{Kind: "markdown", Value: p.envKeys.Hover(arg.Text)}, Range: &arg.Content}
+		}
 	}
 	r := p.engine.Resolver()
 	lines := r.Lines(source)

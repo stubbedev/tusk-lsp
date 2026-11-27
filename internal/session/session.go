@@ -97,6 +97,7 @@ func New(ws *workspace.Bootstrapped, opts Options) *Session {
 
 	s.completion = completion.NewProvider(ws.Index, ws.Container, ws.Framework)
 	s.completion.SetArrayResolver(ws.ArrayKeys)
+	s.completion.SetEnvKeys(ws.EnvKeys)
 	if ws.RouteIndex != nil {
 		s.completion.SetLaravelRouteIndex(ws.RouteIndex)
 	}
@@ -107,6 +108,7 @@ func New(ws *workspace.Bootstrapped, opts Options) *Session {
 
 	s.hover = hover.NewProvider(ws.Index, ws.Container, ws.Framework)
 	s.hover.SetArrayResolver(ws.ArrayKeys)
+	s.hover.SetEnvKeys(ws.EnvKeys)
 
 	s.inlayHint = inlayhint.NewProvider(ws.Index, ws.Container)
 
@@ -116,6 +118,7 @@ func New(ws *workspace.Bootstrapped, opts Options) *Session {
 	}
 	s.analyzer.SetViewResolver(ws.Views)
 	s.analyzer.SetTranslationResolver(ws.Translations)
+	s.analyzer.SetEnvKeys(ws.EnvKeys)
 	s.analyzer.SetSymfonyTranslationResolver(s.symfonyTranslations)
 	s.analyzer.SetSymfonyCommands(ws.SymfonyCommands)
 	s.SetConfig(cfg)
