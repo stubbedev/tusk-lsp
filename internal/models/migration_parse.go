@@ -3,6 +3,7 @@ package models
 import (
 	"strings"
 
+	frameworklaravel "github.com/Tusk-PHP/lsp/internal/framework/laravel"
 	"github.com/Tusk-PHP/lsp/internal/php/lexer"
 	"github.com/Tusk-PHP/lsp/internal/php/token"
 )
@@ -360,7 +361,7 @@ func applyColumnCall(toks migrationTokens, method string, args [][2]int, mods []
 		} else if len(args) == 1 && args[0][1]-args[0][0] >= 3 &&
 			toks.kind(args[0][1]-1) == token.Class && toks.kind(args[0][1]-2) == token.DoubleColon {
 			class := toks.text(args[0][1] - 3)
-			name = toSnakeCase(class[strings.LastIndex(class, "\\")+1:]) + "_id"
+			name = frameworklaravel.Snake(class[strings.LastIndex(class, "\\")+1:]) + "_id"
 		}
 		add(name, "int", "foreignId", false)
 	case "dropColumn", "dropColumns":

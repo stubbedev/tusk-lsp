@@ -50,8 +50,11 @@ func (r ValidationRule) Description() string {
 	if r.Registered == nil {
 		return r.Summary
 	}
-	path, _ := symbols.URIToPath(r.Registered.URI)
-	return "Custom rule, registered in " + filepath.Base(path) + ":" + strconv.Itoa(r.Registered.Line+1)
+	name := r.Registered.URI
+	if path, err := symbols.URIToPath(r.Registered.URI); err == nil {
+		name = filepath.Base(path)
+	}
+	return "Custom rule, registered in " + name + ":" + strconv.Itoa(r.Registered.Line+1)
 }
 
 // ValidationRuleKey is the key Laravel finds a rule by: it calls

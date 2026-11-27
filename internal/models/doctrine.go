@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	frameworklaravel "github.com/Tusk-PHP/lsp/internal/framework/laravel"
 	"github.com/Tusk-PHP/lsp/internal/parser"
 	phpparser "github.com/Tusk-PHP/lsp/internal/php/parser"
 	"github.com/Tusk-PHP/lsp/internal/symbols"
@@ -178,7 +179,7 @@ func (e doctrineEntity) tableName() string {
 			}
 		}
 	}
-	return toSnakeCase(e.class.Name)
+	return frameworklaravel.Snake(e.class.Name)
 }
 
 // Singular Doctrine relations (result is nullable entity).
