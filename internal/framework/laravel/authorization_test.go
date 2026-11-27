@@ -126,7 +126,11 @@ class InvoiceRules
 }
 `)
 	auth := NewAuthorization(root, idx, func(string) phpparser.GrammarRange { return phpparser.OnlyGrammar(token.Latest) })
-	auth.ScanWorkspace(composer.GetAutoloadPaths(root))
+	auth.ScanWorkspace(composer.GetAutoloadPaths(root), []string{
+		filepath.Join(root, "app", "Providers", "AuthServiceProvider.php"),
+		filepath.Join(root, "bootstrap", "app.php"),
+		filepath.Join(root, "app", "Http", "Kernel.php"),
+	})
 	return auth, idx, root
 }
 
@@ -243,8 +247,91 @@ func TestAuthorizationMiddlewareFromAppAndFramework(t *testing.T) {
 	if update := auth.Abilities("update"); len(update) != 1 {
 		t.Errorf("a removed policy no longer answers: %+v", update)
 	}
-	auth.IndexFile(symbols.PathToURI(filepath.Join(root, "app", "Services", "Gates.php")), "<?php\nGate::define('ignored', fn () => true);\n")
-	if slices.Contains(auth.AbilityNames(), "ignored") {
-		t.Error("only providers, bootstrap/app.php and the HTTP kernel are read")
+	auth.IndexFile(symbols.PathToURI(filepath.Join(root, "app", "Services", "Gates.php")), "<?php\nGate::define('global-alias', fn () => true);\n")
+	if !slices.Contains(auth.AbilityNames(), "global-alias") {
+		t.Error("Laravel's global Gate alias registers abilities in a file without a namespace")
+	}
+	auth.IndexFile(symbols.PathToURI(filepath.Join(root, "app", "Services", "Other.php")), "<?php\nnamespace App\\Services;\nGate::define('not-the-gate', fn () => true);\n")
+	if slices.Contains(auth.AbilityNames(), "not-the-gate") {
+		t.Error("an unimported Gate in a namespace is App\\Services\\Gate, not the facade")
+	}
+}
+
+func TestAuthorizationReadsRegistrationsAnywhereInTheProject(t *testing.T) {
+	auth, _, root := authProject(t)
+	files := map[string]string{
+		"routes/web.php":                "<?php\nuse Illuminate\\Support\\Facades\\Gate as Authz;\nAuthz::define('edit-routes', fn () => true);\n",
+		"tests/Feature/GateTest.php":    "<?php\nnamespace Tests\\Feature;\nuse Illuminate\\Support\\Facades\\Gate;\nclass GateTest {\n    public function test() { Gate::define('test-only', fn () => true); }\n}\n",
+		"app/Support/Routing.php":       "<?php\nRoute::aliasMiddleware('owner', \\App\\Http\\Middleware\\Owner::class);\n$router->middlewareGroup('admin-panel', []);\n$gate->define('via-contract', fn () => true);\n",
+		"app/Support/Text.php":          "<?php\nStr::after('a', 'b');\nRoute::resource('posts', X::class);\n$factory->define(User::class, fn () => []);\n",
+		"vendor/acme/pkg/src/Gates.php": "<?php\nGate::define('from-vendor', fn () => true);\n",
+		"resources/views/a.blade.php":   "<?php Gate::define('from-view', fn () => true); ?>\n",
+	}
+	for rel, src := range files {
+		auth.IndexFile(symbols.PathToURI(filepath.Join(root, filepath.FromSlash(rel))), src)
+	}
+	names := auth.AbilityNames()
+	for _, want := range []string{"edit-routes", "test-only", "via-contract"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("%q registered outside the providers is known: %v", want, names)
+		}
+	}
+	for _, unwanted := range []string{"from-vendor", "from-view"} {
+		if slices.Contains(names, unwanted) {
+			t.Errorf("%q is not the project's own registration: %v", unwanted, names)
+		}
+	}
+	if test := auth.Abilities("test-only"); len(test) != 1 || test[0].Range.Start.Line != 4 {
+		t.Errorf("a test's Gate::define is found at its name: %+v", test)
+	}
+	owner := auth.Middleware("owner")
+	if len(owner) != 1 || owner[0].Kind != MiddlewareAlias || owner[0].Class != `App\Http\Middleware\Owner` {
+		t.Errorf("Route::aliasMiddleware registers an alias: %+v", owner)
+	}
+	if group := auth.Middleware("admin-panel"); len(group) != 1 || group[0].Kind != MiddlewareGroup {
+		t.Errorf("middlewareGroup registers a group: %+v", group)
+	}
+
+	auth.IndexFile(symbols.PathToURI(filepath.Join(root, "tests", "Feature", "GateTest.php")), "<?php\nclass GateTest {}\n")
+	if slices.Contains(auth.AbilityNames(), "test-only") {
+		t.Error("a registration removed from a file is forgotten")
+	}
+}
+
+func TestMayRegisterNamesNeedsARegistrationCall(t *testing.T) {
+	tests := []struct {
+		src  string
+		want bool
+	}{
+		{"<?php\nGate::define('a', fn () => true);", true},
+		{"<?php\n\\Illuminate\\Support\\Facades\\Gate::policy(A::class, B::class);", true},
+		{"<?php\nuse X\\Gate as G;\nG::resource('p', P::class);", true},
+		{"<?php\n$gate->define('a', fn () => true);", true},
+		{"<?php\n$router?->aliasMiddleware('a', A::class);", true},
+		{"<?php\nRoute::middlewareGroup('g', []);", true},
+		{"<?php\nRoute::resource('posts', X::class);\nStr::after('a', 'b');", false},
+		{"<?php\n// Gate::define('a')\n$s = 'Gate::define(';", false},
+	}
+	for _, tt := range tests {
+		if got := mayRegisterNames(tt.src, token.Latest); got != tt.want {
+			t.Errorf("mayRegisterNames(%q) = %v, want %v", tt.src, got, tt.want)
+		}
+	}
+}
+
+func BenchmarkReadOutsideFile(b *testing.B) {
+	for _, rel := range []string{"Support/Str.php", "Routing/Router.php"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "laravel", "vendor", "laravel", "framework", "src", "Illuminate", filepath.FromSlash(rel)))
+		if err != nil {
+			b.Skipf("testdata/laravel vendor not installed: %v", err)
+		}
+		src := string(data)
+		b.Run(rel, func(b *testing.B) {
+			b.SetBytes(int64(len(src)))
+			b.ReportAllocs()
+			for b.Loop() {
+				mayRegisterNames(src, token.Latest)
+			}
+		})
 	}
 }
