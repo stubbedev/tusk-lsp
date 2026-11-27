@@ -196,6 +196,7 @@ func (s *Server) handleInitialized(msg *jsonRPCMessage) {
 	if s.routeIndex != nil {
 		s.goSafe("laravelRoutes.ScanWorkspace", func() {
 			_ = s.workspace.ScanRoutes()
+			s.workspace.ScanAuthorization()
 		})
 	}
 	// Run model analysis after both workspace and vendor indexing complete

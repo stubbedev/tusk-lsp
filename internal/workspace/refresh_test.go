@@ -578,3 +578,38 @@ func TestRefreshReportsAServicesConfigTheContainerCannotRead(t *testing.T) {
 		t.Errorf("Refresh = %v, want the container's read error", err)
 	}
 }
+
+func TestRefreshKeepsLaravelsAbilitiesAndMiddlewareCurrent(t *testing.T) {
+	root := t.TempDir()
+	provider := "<?php\nnamespace App\\Providers;\nuse Illuminate\\Support\\Facades\\Gate;\nclass AuthServiceProvider {\n    public function boot() { Gate::define('%s', fn () => true); }\n}\n"
+	middleware := "<?php\nnamespace Illuminate\\Foundation\\Configuration;\nclass Middleware {\n    protected function defaultAliases() { $aliases = ['%s' => Auth::class]; return $aliases; }\n}\n"
+	writeFiles(t, root, map[string]string{
+		"composer.json":                         `{"name": "app/app", "autoload": {"psr-4": {"App\\": "app/"}}}`,
+		"composer.lock":                         `{"packages": []}`,
+		"app/Providers/AuthServiceProvider.php": strings.Replace(provider, "%s", "view-dashboard", 1),
+		"vendor/laravel/framework/src/Illuminate/Foundation/Configuration/Middleware.php": strings.Replace(middleware, "%s", "auth", 1),
+	})
+	ws := New(Options{RootPath: root, Framework: "laravel", Config: config.DefaultConfig(), Logger: log.New(io.Discard, "", 0), BuiltinProfile: symbols.BuiltinProfile{PHPVersion: "8.3"}})
+	ws.IndexWorkspace()
+	ws.ScanAuthorization()
+	if !slices.Contains(ws.Authorization.AbilityNames(), "view-dashboard") || !slices.Contains(ws.Authorization.MiddlewareNames(), "auth") {
+		t.Fatalf("the provider and Laravel's defaults are read at startup: %v %v", ws.Authorization.AbilityNames(), ws.Authorization.MiddlewareNames())
+	}
+
+	writeFiles(t, root, map[string]string{
+		"app/Providers/AuthServiceProvider.php":                                           strings.Replace(provider, "%s", "manage-team", 1),
+		"app/Policies/PostPolicy.php":                                                     "<?php\nnamespace App\\Policies;\nclass PostPolicy {\n    public function publish($user) {}\n}\n",
+		"vendor/laravel/framework/src/Illuminate/Foundation/Configuration/Middleware.php": strings.Replace(middleware, "%s", "auth.basic", 1),
+	})
+	refreshPaths(t, ws, root, "app/Providers/AuthServiceProvider.php", "app/Policies/PostPolicy.php")
+	if names := ws.Authorization.AbilityNames(); !slices.Equal(names, []string{"manage-team", "publish"}) {
+		t.Errorf("an edited provider and a created policy change the abilities: %v", names)
+	}
+	if names := ws.Authorization.MiddlewareNames(); !slices.Equal(names, []string{"auth"}) {
+		t.Errorf("Laravel's defaults are read again only when Composer's state changes: %v", names)
+	}
+	refreshPaths(t, ws, root, "composer.lock")
+	if names := ws.Authorization.MiddlewareNames(); !slices.Equal(names, []string{"auth.basic"}) {
+		t.Errorf("an update of the installed packages reads Laravel's defaults again: %v", names)
+	}
+}

@@ -94,10 +94,16 @@ func (a CallArg) ArgCount() int {
 }
 
 func (a CallArg) StringArg(i int) (string, bool) {
+	return StringValue(a.Arg(i), a.src)
+}
+
+// Arg returns the value of the call's argument i, or nil when the call has
+// no such argument.
+func (a CallArg) Arg(i int) Expr {
 	if i >= len(a.args.Args) {
-		return "", false
+		return nil
 	}
-	return StringValue(a.args.Args[i].Value, a.src)
+	return a.args.Args[i].Value
 }
 
 func (a CallArg) ReceiverCall() (function, firstArg string, ok bool) {

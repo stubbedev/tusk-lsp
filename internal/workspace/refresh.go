@@ -156,6 +156,9 @@ func (ws *Bootstrapped) Refresh(r Refresh) (Refreshed, error) {
 	ws.RefreshModels(notIn(castDependents, out.Files))
 	if out.Composer {
 		ws.rereadAutoload()
+		if ws.Authorization != nil {
+			ws.Authorization.ComposerChanged(ws.autoload())
+		}
 	}
 	if out.Vendor {
 		out.VendorFiles = ws.indexComposerDependencies(r.editorOwns)
