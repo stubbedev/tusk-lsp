@@ -33,6 +33,7 @@ func (ws *Bootstrapped) IndexFile(uri, source string) (castDependents []string) 
 func (ws *Bootstrapped) updateFromTree(uri, source string) {
 	if path, err := symbols.URIToPath(uri); err != nil || !IsIDEHelperFile(path) {
 		ws.UpdateFile(uri, source)
+		ws.ValidationExtensions.IndexFile(uri, source)
 	}
 	if ws.RouteIndex != nil {
 		ws.RouteIndex.IndexFile(uri, source)
@@ -45,6 +46,7 @@ func (ws *Bootstrapped) RemoveFile(uri string) (castDependents []string) {
 		castDependents = ws.castDependents.of(declaredClasses(ws.Index, uri), uri)
 	}
 	ws.Index.RemoveFile(uri)
+	ws.ValidationExtensions.IndexFile(uri, "")
 	ws.forgetProjectFile(uri)
 	return castDependents
 }

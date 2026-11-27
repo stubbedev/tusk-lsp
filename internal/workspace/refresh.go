@@ -244,6 +244,7 @@ func (ws *Bootstrapped) refreshFile(path, uri string) (changed bool, castDepende
 	}
 	if vendor {
 		ws.Index.IndexFileWithSource(uri, content, symbols.SourceVendor)
+		ws.ValidationExtensions.IndexFile(uri, content)
 		ws.forgetProjectFile(uri)
 		return true, nil, nil
 	}

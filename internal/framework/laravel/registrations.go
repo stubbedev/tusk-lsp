@@ -55,12 +55,6 @@ type Registrations struct {
 	// UnknownNamespaces holds view and component namespaces registered
 	// with a directory the server can't read.
 	UnknownNamespaces map[string]bool
-	// ValidationRules are the rules registered with the validator's
-	// extend(), extendImplicit() and extendDependent(), by ValidationRuleKey.
-	ValidationRules map[string]Registration
-	// UnknownValidationRules is set when a provider registers a validation
-	// rule under a name the server can't read.
-	UnknownValidationRules bool
 }
 
 // Custom returns the directives and conditionals Blade should know.
@@ -152,7 +146,6 @@ func (p *Providers) read() *Registrations {
 		Directives: map[string]Registration{}, Conditionals: map[string]Registration{},
 		ComponentAliases: map[string]string{}, ComponentNamespaces: map[string]string{},
 		ViewNamespaces: map[string][]string{}, UnknownNamespaces: map[string]bool{},
-		ValidationRules: map[string]Registration{},
 	}
 	var files []string
 	if entries, err := os.ReadDir(filepath.Join(p.rootPath, "app", "Providers")); err == nil {
@@ -191,7 +184,7 @@ func (p *Providers) read() *Registrations {
 			continue
 		}
 		if !strings.Contains(src, "Blade") && !strings.Contains(src, "blade.compiler") && !strings.Contains(src, "View") &&
-			!strings.Contains(src, "loadView") && !strings.Contains(src, "hasViews") && !strings.Contains(src, "extend") {
+			!strings.Contains(src, "loadView") && !strings.Contains(src, "hasViews") {
 			continue
 		}
 		(&providerScan{root: p.rootPath, path: path, regs: r}).scan(src)
@@ -285,15 +278,6 @@ func (ps *providerScan) scan(src string) {
 			ps.regs.AnonymousPaths = append(ps.regs.AnonymousPaths, AnonymousPath{Prefix: prefix, Dir: dir})
 		case "loadViewComponentsAs":
 			ps.viewComponentsAs(toks, args)
-		case "extend", "extendImplicit", "extendDependent":
-			if !ps.validatorExtension(toks, i) {
-				continue
-			}
-			if name, ok := argString(toks, args, 0); ok {
-				ps.regs.ValidationRules[ValidationRuleKey(name)] = reg
-			} else {
-				ps.regs.UnknownValidationRules = true
-			}
 		case "loadViewsFrom", "addNamespace":
 			// loadViewsFrom($path, 'ns'); View::addNamespace('ns', $path).
 			nsArg, pathArg := 1, 0
@@ -405,39 +389,6 @@ func (ps *providerScan) viewComponentsAs(toks []phpToken, args []tokenSpan) {
 		base := class[strings.LastIndexByte(class, '\\')+1:]
 		ps.regs.ComponentAliases[prefix+"-"+blade.Kebab(base)] = class
 	}
-}
-
-const validatorFacade = `Illuminate\Support\Facades\Validator`
-
-// validatorExtension reports whether the extend() at toks[i] registers a
-// rule with the validator: on the facade, on $validator, or on what
-// app('validator') and $this->app['validator'] return.
-func (ps *providerScan) validatorExtension(toks []phpToken, i int) bool {
-	if i < 2 {
-		return false
-	}
-	if toks[i-1].Kind == token.DoubleColon {
-		if !isName(toks[i-2].Kind) {
-			return false
-		}
-		class := ps.scan_.resolveClass(toks[i-2].Value)
-		return class == validatorFacade || class == "Validator"
-	}
-	if toks[i].Value != "extend" {
-		return true
-	}
-	receiver := toks[i-2]
-	switch {
-	case receiver.Kind == token.Variable:
-		return receiver.Value == "$validator"
-	case receiver.Kind == token.RightBracket && i >= 4:
-		name, ok := literalString(toks, tokenSpan{i - 3, i - 2})
-		return ok && name == "validator" && toks[i-4].Kind == token.LeftBracket
-	case receiver.Kind == token.RightParen && i >= 5:
-		name, ok := literalString(toks, tokenSpan{i - 3, i - 2})
-		return ok && name == "validator" && toks[i-4].Kind == token.LeftParen && toks[i-5].Value == "app"
-	}
-	return false
 }
 
 // classArg reads `X::class` or a class name string.

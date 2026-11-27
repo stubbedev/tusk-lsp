@@ -42,6 +42,9 @@ type Bootstrapped struct {
 	RouteIndex *frameworklaravel.RouteIndex
 	// ViewData indexes the data a Laravel app passes to its views.
 	ViewData *frameworklaravel.ViewData
+	// ValidationExtensions are the custom validation rules a Laravel app's
+	// files and packages register.
+	ValidationExtensions *frameworklaravel.ValidationExtensions
 	// Aliases are the Laravel class aliases (facades by short name), read
 	// with the Composer dependencies.
 	Aliases       *frameworklaravel.Aliases
@@ -87,6 +90,7 @@ func New(opts Options) *Bootstrapped {
 	var routeIndex *frameworklaravel.RouteIndex
 	var aliases *frameworklaravel.Aliases
 	var viewData *frameworklaravel.ViewData
+	var validationExtensions *frameworklaravel.ValidationExtensions
 	var commands *frameworksymfony.CommandIndex
 	if opts.Framework == "symfony" {
 		commands = frameworksymfony.NewCommandIndex(index.GrammarOf)
@@ -97,22 +101,24 @@ func New(opts Options) *Bootstrapped {
 		index.SetCollectionFactories(frameworklaravel.CollectionFactories())
 		routeIndex = frameworklaravel.NewRouteIndex(opts.RootPath, index.GrammarOf)
 		viewData = frameworklaravel.NewViewData(opts.RootPath)
+		validationExtensions = frameworklaravel.NewValidationExtensions()
 		aliases = frameworklaravel.NewAliases(opts.RootPath, index.GrammarOf)
 		index.SetClassGenerator(aliases)
 	}
 
 	ws := &Bootstrapped{
-		RootPath:        opts.RootPath,
-		Framework:       opts.Framework,
-		Logger:          opts.Logger,
-		Index:           index,
-		Container:       container.NewContainerAnalyzer(index, opts.RootPath, opts.Framework),
-		RouteIndex:      routeIndex,
-		ViewData:        viewData,
-		Aliases:         aliases,
-		SymfonyCommands: commands,
-		SchemaCache:     models.NewSchemaCache(),
-		projectFiles:    newProjectFiles(cfg.MaxIndexFiles),
+		RootPath:             opts.RootPath,
+		Framework:            opts.Framework,
+		Logger:               opts.Logger,
+		Index:                index,
+		Container:            container.NewContainerAnalyzer(index, opts.RootPath, opts.Framework),
+		RouteIndex:           routeIndex,
+		ViewData:             viewData,
+		ValidationExtensions: validationExtensions,
+		Aliases:              aliases,
+		SymfonyCommands:      commands,
+		SchemaCache:          models.NewSchemaCache(),
+		projectFiles:         newProjectFiles(cfg.MaxIndexFiles),
 	}
 	ws.current.Store(newSettings(cfg))
 	profile := opts.BuiltinProfile
@@ -214,6 +220,7 @@ func (ws *Bootstrapped) IndexWorkspace() IndexedFiles {
 		if content, err := textpos.ReadText(path); err == nil {
 			ws.Index.IndexFileWithSource(symbols.PathToURI(path), content, symbols.SourceProject)
 			ws.ViewData.IndexFile(symbols.PathToURI(path), content)
+			ws.ValidationExtensions.IndexFile(symbols.PathToURI(path), content)
 		}
 	})
 	if !complete {
@@ -283,6 +290,7 @@ func (ws *Bootstrapped) indexComposerDependencies(editorOwns func(path string) b
 			return
 		}
 		ws.Index.IndexFileWithSource(uri, content, symbols.SourceVendor)
+		ws.ValidationExtensions.IndexFile(uri, content)
 		vendorFiles[uri] = struct{}{}
 	}
 	for _, entry := range ws.autoload() {
@@ -293,6 +301,7 @@ func (ws *Bootstrapped) indexComposerDependencies(editorOwns func(path string) b
 		case entry.IsFile:
 			if content, err := textpos.ReadText(entry.Path); err == nil {
 				ws.Index.IndexFileWithSource(symbols.PathToURI(entry.Path), content, symbols.SourceProject)
+				ws.ValidationExtensions.IndexFile(symbols.PathToURI(entry.Path), content)
 			}
 		case entry.IsVendor:
 			_ = filepath.WalkDir(entry.Path, func(path string, d fs.DirEntry, err error) error {
@@ -304,7 +313,13 @@ func (ws *Bootstrapped) indexComposerDependencies(editorOwns func(path string) b
 		}
 	}
 	removed := ws.Index.RemoveVendorFilesExcept(vendorFiles)
-	ws.vendorFiles.Store(&vendorFiles)
+	if previous := ws.vendorFiles.Swap(&vendorFiles); previous != nil {
+		for uri := range *previous {
+			if _, kept := vendorFiles[uri]; !kept {
+				ws.ValidationExtensions.IndexFile(uri, "")
+			}
+		}
+	}
 
 	ws.logf("Indexed %d vendor PHP files from Composer dependencies, removed %d that are no longer installed", len(vendorFiles), removed)
 	return len(vendorFiles)
