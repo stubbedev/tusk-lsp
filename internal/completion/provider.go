@@ -30,6 +30,7 @@ type Provider struct {
 	translations        *frameworklaravel.TranslationResolver
 	symfonyTranslations *frameworksymfony.TranslationResolver
 	symfonyCommands     *frameworksymfony.CommandIndex
+	validation          *frameworklaravel.ValidationRules
 	// lazyDocumentation and lazyDetail leave those properties of member
 	// items to completionItem/resolve, for clients that ask for them later.
 	lazyDocumentation, lazyDetail bool
@@ -119,7 +120,8 @@ func (p *Provider) GetCompletions(uri, source string, pos protocol.Position) []p
 	if pos.Character <= len(line) {
 		prefix = line[:pos.Character]
 	}
-	ctx := sourcectx.Analyze(p.index, uri, source, pos)
+	doc := sourcectx.IndexedDocument(p.index, uri, source)
+	ctx := doc.At(pos)
 	if ctx == nil {
 		return nil
 	}
@@ -128,6 +130,11 @@ func (p *Provider) GetCompletions(uri, source string, pos protocol.Position) []p
 	if inArg && p.framework == "laravel" && p.views != nil {
 		if viewCtx, ok := frameworklaravel.ViewNameArg(arg); ok {
 			return sanitizeCompletions(p.completeLaravelViews(viewCtx))
+		}
+	}
+	if ctx.InString && frameworklaravel.MayValidate(doc.Tokens(), source) {
+		if items, ok := p.completeValidationRules(source, pos, file); ok {
+			return sanitizeCompletions(items)
 		}
 	}
 	rk := newNameRanker(file.Namespace, file.Uses)

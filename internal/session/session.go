@@ -114,6 +114,10 @@ func New(ws *workspace.Bootstrapped, opts Options) *Session {
 	s.hover = hover.NewProvider(ws.Index, ws.Container, ws.Framework)
 	s.hover.SetArrayResolver(arrays)
 
+	validationRules := frameworklaravel.NewValidationRules(ws.Index, s.providers, read)
+	s.completion.SetValidationRules(validationRules)
+	s.hover.SetValidationRules(validationRules)
+
 	s.inlayHint = inlayhint.NewProvider(ws.Index, ws.Container)
 
 	s.analyzer = analyzer.NewAnalyzer(ws.Index, ws.Container)

@@ -65,6 +65,9 @@ type NameContext struct {
 	FunctionCall bool
 	Callback     *Callback
 	Declared     bool
+	// InString says whether the cursor is inside a string literal, between
+	// its quotes.
+	InString bool
 }
 
 type CursorContext struct {
@@ -255,7 +258,52 @@ func (d *Document) nameAt(pos protocol.Position) (*NameContext, cursorDeclaratio
 		FunctionCall: called && accessKind == AccessNone,
 		Callback:     callback,
 		Declared:     declared,
+		InString:     inString(d.Tokens(), off),
 	}, at
+}
+
+// inString reports whether offset is inside a string literal: within the
+// quotes of a single-quoted string, its own text, a double-quoted string's
+// text or a heredoc's body, and not in a variable interpolated into one.
+func inString(tokens []lexer.Token, offset uint32) bool {
+	var open uint32
+	inQuotes := false
+	for _, t := range tokens {
+		if t.Start > offset {
+			break
+		}
+		if inQuotes && t.Kind == token.Variable && offset < t.End {
+			return false
+		}
+		switch t.Kind {
+		case token.ConstantString:
+			// The token spans its quotes.
+			if t.Start < offset && offset < t.End {
+				return true
+			}
+		case token.EncapsedAndWhitespace:
+			if t.Start <= offset && offset < t.End {
+				return true
+			}
+		case token.StartHeredoc:
+			inQuotes, open = true, t.End
+		case token.EndHeredoc:
+			if inQuotes && open <= offset && offset <= t.Start {
+				return true
+			}
+			inQuotes = false
+		case token.DoubleQuote, token.Backtick:
+			if inQuotes {
+				if open <= offset && offset <= t.Start {
+					return true
+				}
+				inQuotes = false
+				continue
+			}
+			inQuotes, open = true, t.End
+		}
+	}
+	return inQuotes && open <= offset
 }
 
 func WordAt(source string, pos protocol.Position) (string, protocol.Range) {

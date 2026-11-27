@@ -507,3 +507,18 @@ func TestAnalyzeWhileTypingADeclarationsName(t *testing.T) {
 		t.Errorf("in an interface without a name yet: scope %+v, want none", ctx.Scope)
 	}
 }
+
+func TestAnalyzeInString(t *testing.T) {
+	src := "<?php\n$a = ['k' => 'req', \"x\"];\n"
+	for _, tc := range []struct {
+		col  int
+		want bool
+	}{
+		{5, false}, {7, true}, {10, false}, {13, false}, {14, true}, {17, true}, {18, false}, {21, true}, {23, false},
+	} {
+		ctx := analyzeText("file:///a.php", src, protocol.Position{Line: 1, Character: tc.col}, phpparser.OnlyGrammar(token.Latest))
+		if ctx.InString != tc.want {
+			t.Errorf("column %d (%q): InString %v, want %v", tc.col, src[6+tc.col:], ctx.InString, tc.want)
+		}
+	}
+}
