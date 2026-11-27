@@ -38,16 +38,16 @@ func ValidationSyntaxOf(index *symbols.Index, r *resolve.Resolver, file *parser.
 	}
 }
 
-// MayValidate reports whether a file's tokens name a call, method or
-// property that holds validation rules, so a file without one is never
-// parsed for them.
+// MayValidate reports whether a file's tokens name a call, method,
+// property or attribute that takes validation rules, so a file without one
+// is never parsed for them.
 func MayValidate(tokens []lexer.Token, src string) bool {
 	for _, t := range tokens {
 		text := t.Text(src)
 		switch t.Kind {
 		case token.Identifier:
 			switch strings.ToLower(text) {
-			case "validate", "validatewithbag", "validator", "rules":
+			case "validate", "validatewithbag", "validateonly", "validator", "rules", "rule":
 				return true
 			}
 		case token.Variable:

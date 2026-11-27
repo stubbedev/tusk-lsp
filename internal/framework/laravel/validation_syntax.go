@@ -13,6 +13,8 @@ const (
 	formRequest       = `Illuminate\Foundation\Http\FormRequest`
 	httpRequest       = `Illuminate\Http\Request`
 	validatesRequests = `Illuminate\Foundation\Validation\ValidatesRequests`
+	livewireComponent = `Livewire\Component`
+	livewireForm      = `Livewire\Form`
 )
 
 // ValidationSyntax is what finding the validation rules of a file needs to
@@ -81,8 +83,11 @@ func (r RuleString) Segments(src string) []RuleSegment {
 // ValidationRuleStrings visits every rule string of a file: in the rules of
 // $request->validate(), $this->validate($request, …), validateWithBag(),
 // Validator::make(), Validator::validate(), validator() and the array a
-// form request's rules() returns. A rule built at run time, by
-// concatenation, interpolation or from a variable, is not visited.
+// form request's rules() returns; and in a Livewire component or form, the
+// rules of $this->validate() and validateOnly(), the array rules() returns,
+// the $rules property and #[Validate] and #[Rule] attributes. A rule built
+// at run time, by concatenation, interpolation or from a variable, is not
+// visited.
 func ValidationRuleStrings(src string, file *ast.File, syn ValidationSyntax, visit func(RuleString)) {
 	w := ruleWalk{src: src, syn: syn, visit: visit, keep: func(ast.Span) bool { return true }}
 	w.walk(file)
@@ -125,7 +130,7 @@ func (w *ruleWalk) walk(root ast.Node) {
 		}
 		switch n := n.(type) {
 		case *ast.ClassDecl:
-			w.formRequest(n)
+			w.rulesClass(n)
 		case *ast.MethodCall:
 			w.rulesArg(n.Args, w.methodRulesArg(n))
 		case *ast.StaticCall:
@@ -137,20 +142,68 @@ func (w *ruleWalk) walk(root ast.Node) {
 	})
 }
 
-func (w *ruleWalk) formRequest(class *ast.ClassDecl) {
-	if class.Extends == nil || !w.syn.IsSubtype(w.syn.ClassName(class.Extends.Text(w.src)), formRequest) {
+func (w *ruleWalk) rulesClass(class *ast.ClassDecl) {
+	for _, m := range class.Members {
+		if prop, ok := m.(*ast.Property); ok && w.keep(prop.Span) {
+			w.validateAttributes(prop.Attrs)
+		}
+	}
+	if class.Extends == nil {
+		return
+	}
+	parent := w.syn.ClassName(class.Extends.Text(w.src))
+	livewire := w.syn.IsSubtype(parent, livewireComponent) || w.syn.IsSubtype(parent, livewireForm)
+	if !livewire && !w.syn.IsSubtype(parent, formRequest) {
 		return
 	}
 	for _, m := range class.Members {
-		method, ok := m.(*ast.Method)
-		if !ok || method.Body == nil || !strings.EqualFold(method.Name.Text(w.src), "rules") || !w.keep(method.Span) {
+		if !w.keep(m.Bounds()) {
 			continue
 		}
-		w.returned(method.Body, func(value ast.Expr) {
-			if rules, ok := value.(*ast.Array); ok {
-				w.rules(rules)
+		switch m := m.(type) {
+		case *ast.Method:
+			if m.Body != nil && strings.EqualFold(m.Name.Text(w.src), "rules") {
+				w.returned(m.Body, func(value ast.Expr) {
+					if rules, ok := value.(*ast.Array); ok {
+						w.rules(rules)
+					}
+				})
 			}
-		})
+		case *ast.Property:
+			if !livewire {
+				continue
+			}
+			for _, item := range m.Items {
+				if rules, ok := item.Default.(*ast.Array); ok && item.Var.Text(w.src) == "$rules" {
+					w.rules(rules)
+				}
+			}
+		}
+	}
+}
+
+func (w *ruleWalk) validateAttributes(groups []*ast.AttributeGroup) {
+	for _, group := range groups {
+		for _, attr := range group.Attrs {
+			switch w.syn.ClassName(attr.Name.Text(w.src)) {
+			case `Livewire\Attributes\Validate`, `Livewire\Attributes\Rule`:
+			default:
+				continue
+			}
+			if attr.Args == nil || !w.keep(attr.Span) {
+				continue
+			}
+			for i, arg := range attr.Args.Args {
+				if arg.Unpack || (arg.Name == nil && i != 0) || (arg.Name != nil && arg.Name.Text(w.src) != "rule") {
+					continue
+				}
+				if rules, ok := arg.Value.(*ast.Array); ok && keyed(rules) {
+					w.rules(rules)
+				} else {
+					w.fieldRules(arg.Value)
+				}
+			}
+		}
 	}
 }
 
@@ -182,17 +235,32 @@ func (w *ruleWalk) methodRulesArg(call *ast.MethodCall) int {
 // when the call takes no rules. receiver is only asked once method is one
 // that may take them.
 func methodRulesPosition(method string, receiver func() string, isSubtype func(child, parent string) bool) int {
-	shift := 0
 	switch method {
-	case "validate":
-	case "validatewithbag":
-		shift = 1
+	case "validate", "validatewithbag", "validateonly":
 	default:
 		return -1
 	}
-	switch class := receiver(); {
-	case class == "":
+	class := receiver()
+	if class == "" {
 		return -1
+	}
+	if isSubtype(class, livewireComponent) || isSubtype(class, livewireForm) {
+		switch method {
+		case "validate":
+			return 0
+		case "validateonly":
+			return 1
+		}
+		return -1
+	}
+	shift := 0
+	switch method {
+	case "validateonly":
+		return -1
+	case "validatewithbag":
+		shift = 1
+	}
+	switch {
 	case isSubtype(class, httpRequest):
 		return shift
 	case isSubtype(class, validatesRequests):
