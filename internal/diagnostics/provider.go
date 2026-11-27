@@ -47,6 +47,9 @@ type Provider struct {
 	// ViewTypes types the variables Blade views receive, and says when all
 	// of them are known. Set by the server for a Laravel app.
 	ViewTypes *frameworklaravel.ViewTypes
+	// ValidationRules are the Laravel validation rules unknown-validation-rule
+	// checks rule strings against.
+	ValidationRules *frameworklaravel.ValidationRules
 
 	mu          sync.RWMutex
 	toolResults map[string][]Diagnostic
@@ -168,6 +171,7 @@ func (p *Provider) ruleOptions(view *blade.Document, includedFile bool) NativeRu
 		BuiltinUnavailableRule: p.BuiltinUnavailableRule(),
 		BuilderModelResolver:   p.BuilderModelResolver,
 		BuilderMemberChecker:   p.BuilderMemberChecker,
+		ValidationRules:        p.ValidationRules,
 		BladePHP:               view != nil,
 		BladeControlFlow:       view != nil && view.LaravelControlFlow,
 		IncludedFile:           includedFile,

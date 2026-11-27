@@ -117,6 +117,7 @@ func New(ws *workspace.Bootstrapped, opts Options) *Session {
 	validationRules := frameworklaravel.NewValidationRules(ws.Index, ws.ValidationExtensions, read)
 	s.completion.SetValidationRules(validationRules)
 	s.hover.SetValidationRules(validationRules)
+	s.diag.ValidationRules = validationRules
 
 	s.inlayHint = inlayhint.NewProvider(ws.Index, ws.Container)
 
