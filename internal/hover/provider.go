@@ -73,7 +73,7 @@ func (p *Provider) GetHover(uri, source string, pos protocol.Position) *protocol
 		return hover
 	}
 
-	if ctx.InString && frameworklaravel.MayValidate(doc.Tokens(), source) {
+	if class, method := ctx.ScopeMethod(); ctx.InString && p.validation.MayHoldRules(doc.Tokens(), source, class, method) {
 		if hover := p.hoverValidationRule(source, pos, file); hover != nil {
 			return hover
 		}

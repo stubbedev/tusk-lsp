@@ -132,7 +132,7 @@ func (p *Provider) GetCompletions(uri, source string, pos protocol.Position) []p
 			return sanitizeCompletions(p.completeLaravelViews(viewCtx))
 		}
 	}
-	if ctx.InString && frameworklaravel.MayValidate(doc.Tokens(), source) {
+	if class, method := ctx.ScopeMethod(); ctx.InString && p.validation.MayHoldRules(doc.Tokens(), source, class, method) {
 		if items, ok := p.completeValidationRules(source, pos, file); ok {
 			return sanitizeCompletions(items)
 		}

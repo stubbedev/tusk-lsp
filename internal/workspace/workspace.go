@@ -45,6 +45,9 @@ type Bootstrapped struct {
 	// ValidationExtensions are the custom validation rules a Laravel app's
 	// files and packages register.
 	ValidationExtensions *frameworklaravel.ValidationExtensions
+	// ValidationHelpers are the project's methods that supply validation
+	// rules to a rules position elsewhere.
+	ValidationHelpers *frameworklaravel.ValidationHelpers
 	// Aliases are the Laravel class aliases (facades by short name), read
 	// with the Composer dependencies.
 	Aliases       *frameworklaravel.Aliases
@@ -91,6 +94,7 @@ func New(opts Options) *Bootstrapped {
 	var aliases *frameworklaravel.Aliases
 	var viewData *frameworklaravel.ViewData
 	var validationExtensions *frameworklaravel.ValidationExtensions
+	var validationHelpers *frameworklaravel.ValidationHelpers
 	var commands *frameworksymfony.CommandIndex
 	if opts.Framework == "symfony" {
 		commands = frameworksymfony.NewCommandIndex(index.GrammarOf)
@@ -102,6 +106,7 @@ func New(opts Options) *Bootstrapped {
 		routeIndex = frameworklaravel.NewRouteIndex(opts.RootPath, index.GrammarOf)
 		viewData = frameworklaravel.NewViewData(opts.RootPath)
 		validationExtensions = frameworklaravel.NewValidationExtensions(index.GrammarOf)
+		validationHelpers = frameworklaravel.NewValidationHelpers()
 		aliases = frameworklaravel.NewAliases(opts.RootPath, index.GrammarOf)
 		index.SetClassGenerator(aliases)
 	}
@@ -115,6 +120,7 @@ func New(opts Options) *Bootstrapped {
 		RouteIndex:           routeIndex,
 		ViewData:             viewData,
 		ValidationExtensions: validationExtensions,
+		ValidationHelpers:    validationHelpers,
 		Aliases:              aliases,
 		SymfonyCommands:      commands,
 		SchemaCache:          models.NewSchemaCache(),
@@ -221,6 +227,7 @@ func (ws *Bootstrapped) IndexWorkspace() IndexedFiles {
 			ws.Index.IndexFileWithSource(symbols.PathToURI(path), content, symbols.SourceProject)
 			ws.ViewData.IndexFile(symbols.PathToURI(path), content)
 			ws.ValidationExtensions.IndexFile(symbols.PathToURI(path), content)
+			ws.ValidationHelpers.IndexFile(symbols.PathToURI(path), content)
 		}
 	})
 	if !complete {

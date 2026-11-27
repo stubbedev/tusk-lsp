@@ -8,7 +8,6 @@ import (
 	"github.com/Tusk-PHP/lsp/internal/php/lexer"
 	"github.com/Tusk-PHP/lsp/internal/php/token"
 	"github.com/Tusk-PHP/lsp/internal/resolve"
-	"github.com/Tusk-PHP/lsp/internal/symbols"
 	"github.com/Tusk-PHP/lsp/internal/textpos"
 )
 
@@ -28,13 +27,17 @@ type ValidationRuleSlot struct {
 	NameRange, TypedRange textpos.Range
 }
 
-// ValidationSyntaxOf answers ValidationSyntax for file from the index and
-// the resolver.
-func ValidationSyntaxOf(index *symbols.Index, r *resolve.Resolver, file *parser.FileNode) ValidationSyntax {
+// SyntaxOf answers ValidationSyntax for file from the index, the resolver
+// and the project's rule helper methods.
+func (v *ValidationRules) SyntaxOf(r *resolve.Resolver, file *parser.FileNode) ValidationSyntax {
+	index := v.index
 	return ValidationSyntax{
 		ClassName: func(name string) string { return r.ResolveClassName(name, file) },
 		ExprClass: func(e ast.Expr) string { return r.ReceiverNodeType(file, e).BaseFQN() },
 		IsSubtype: index.IsSubtypeOf,
+		Helper: func(class, method string) (RulesForm, bool) {
+			return v.helpers.Form(index, class, method)
+		},
 	}
 }
 
@@ -57,6 +60,21 @@ func MayValidate(tokens []lexer.Token, src string) bool {
 		}
 	}
 	return false
+}
+
+// MayHoldRules reports whether a file can hold rule strings worth parsing
+// it for: its tokens name a call or method that takes rules (MayValidate),
+// or the cursor is in a method of class whose returned value the project
+// uses as rules.
+func (v *ValidationRules) MayHoldRules(tokens []lexer.Token, src, class, method string) bool {
+	if v == nil {
+		return false
+	}
+	if MayValidate(tokens, src) {
+		return true
+	}
+	_, ok := v.helpers.Form(v.index, class, method)
+	return ok
 }
 
 // ValidationRuleSlotAt returns the rule under the cursor when it is in a

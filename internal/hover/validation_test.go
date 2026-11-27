@@ -42,6 +42,7 @@ class AppServiceProvider
 	}
 	idx := symbols.NewIndex()
 	ext := frameworklaravel.NewValidationExtensions(idx.GrammarOf)
+	helpers := frameworklaravel.NewValidationHelpers()
 	for rel, src := range files {
 		path := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -52,10 +53,11 @@ class AppServiceProvider
 		}
 		idx.IndexFileWithSource(symbols.PathToURI(path), src, symbols.SourceProject)
 		ext.IndexFile(symbols.PathToURI(path), src)
+		helpers.IndexFile(symbols.PathToURI(path), src)
 	}
 	idx.MarkReady()
 	p := NewProvider(idx, nil, "laravel")
-	p.SetValidationRules(frameworklaravel.NewValidationRules(idx, ext, readURIText(t)))
+	p.SetValidationRules(frameworklaravel.NewValidationRules(idx, ext, helpers, readURIText(t)))
 
 	src := `<?php
 use Illuminate\Http\Request;
