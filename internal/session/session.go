@@ -111,6 +111,9 @@ func New(ws *workspace.Bootstrapped, opts Options) *Session {
 	s.completion.SetTranslationResolver(s.translations)
 	s.completion.SetSymfonyTranslationResolver(s.symfonyTranslations)
 	s.completion.SetSymfonyCommands(ws.SymfonyCommands)
+	if ws.Authorization != nil {
+		s.diag.Authorization, s.diag.AuthNames = ws.Authorization, s.completion
+	}
 
 	s.hover = hover.NewProvider(ws.Index, ws.Container, ws.Framework)
 	s.hover.SetLaravelAuthorization(ws.Authorization)
