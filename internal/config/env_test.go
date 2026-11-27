@@ -49,7 +49,7 @@ ESCAPED="a\"b"
 		"COMMENTED":        "dev",
 		"HASH_INSIDE":      "a#b",
 		"QUOTED_COMMENTED": "x # y",
-		"ESCAPED":          `a\"b`,
+		"ESCAPED":          `a"b`,
 	}
 
 	for key, expected := range tests {
