@@ -268,9 +268,6 @@ func (d *Document) StringArgumentAt(pos protocol.Position) (StringArgument, bool
 		return StringArgument{}, false
 	}
 	callee := d.At(d.Position(tokens[found.callee].Start))
-	if callee == nil {
-		return StringArgument{}, false
-	}
 	return StringArgument{
 		Callee:   callee,
 		Class:    staticClassBefore(tokens, found.callee, d.source),
