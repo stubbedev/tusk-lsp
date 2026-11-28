@@ -134,6 +134,7 @@ func TestUnknownValidationRule(t *testing.T) {
 		"aliases":          {`$request->validate(['n' => 'int|bool']);`, ""},
 		"custom rule":      {`$request->validate(['p' => 'phone_number|phoneNumber']);`, ""},
 		"empty segments":   {`$request->validate(['n' => 'required||', 'm' => '']);`, ""},
+		"not rule names":   {`$request->validate(['n' => 'my.rule|two words']);`, ""},
 		"regex piped":      {`$request->validate(['n' => 'required|regex:/^(a|b)$/']);`, ""},
 		"regex in array":   {`$request->validate(['n' => ['regex:/^(a|b)$/', 'nope']]);`, "nope: Unknown validation rule `nope`"},
 		"messages":         {`$request->validate(['n' => 'required'], ['n.required' => 'Needed']);`, ""},
@@ -222,5 +223,11 @@ func TestUnknownValidationRuleReadsTheFileInItsOwnGrammar(t *testing.T) {
 		if got := len(c.rule.Check(parser.ParseFile(src, version), src, c.index)); got != want {
 			t.Errorf("on %v, match() as a function call gives %d findings, want %d", version, got, want)
 		}
+	}
+}
+
+func TestUnknownValidationRuleReportsItsCode(t *testing.T) {
+	if codes := (&UnknownValidationRuleRule{}).Codes(); len(codes) != 1 || codes[0] != rule.UnknownValidationRule {
+		t.Errorf("Codes() = %v", codes)
 	}
 }
