@@ -609,9 +609,12 @@ func TestValidationExtensionsUnread(t *testing.T) {
 			t.Errorf("%s: removing the file forgets it", name)
 		}
 	}
-	e.IndexFile("file:///y.php", "<?php\n$app->resolving(Foo::class, fn () => null);\nCache::resolver(fn () => null);\n$app->resolving();\n$app->resolving(Factory::NAME, fn () => null);\n$app->resolving($name::class, fn () => null);\n")
+	e.IndexFile("file:///y.php", "<?php\n$app->resolving(Foo::class, fn () => null);\nCache::resolver(fn () => null);\n$app->resolving();\n$app->resolving(Factory::NAME, fn () => null);\n$app->resolving($name::class, fn () => null);\n$factory::extend('x', fn () => true);\n")
 	if unread() {
 		t.Error("other services' callbacks register no rules")
+	}
+	if _, rules, _ := e.snapshot(); len(rules) != 0 {
+		t.Errorf("an extend() on a class held in a variable isn't the Validator's: %+v", rules)
 	}
 }
 
