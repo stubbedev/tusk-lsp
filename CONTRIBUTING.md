@@ -14,6 +14,8 @@ This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.
 
 - **Go 1.27+** — for the language server
 
+With [Nix](https://nixos.org), `nix develop` (or [direnv](https://direnv.net)'s `use flake`, already in `.envrc`) gives a shell with Go, gopls, Delve, Make, PHP and Composer instead. The flake's package builds `vendorHash` from `go.mod` and `go.sum`: after changing them, run `make vendor-hash`.
+
 > The editor extensions live in separate repos ([`Tusk-PHP/vscode`](https://github.com/Tusk-PHP/vscode), [`Tusk-PHP/zed`](https://github.com/Tusk-PHP/zed)); their toolchains (Node.js, Rust) are documented there.
 
 ### Development Setup

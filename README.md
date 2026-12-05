@@ -41,6 +41,7 @@
 | **VS Code / VSCodium** | Install from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=open-southeners.tusk-php) or [Open VSX](https://open-vsx.org/extension/open-southeners/tusk-php). The server is bundled, so there's nothing else to set up. |
 | **Zed** | *Coming soon to Zed's extension registry.* Until then, install [Tusk-PHP/zed](https://github.com/Tusk-PHP/zed) as a dev extension. |
 | **Neovim and others** | Download a binary from [Releases](https://github.com/Tusk-PHP/lsp/releases/latest) (Linux, macOS, Windows · amd64/arm64) and run `tusk-php --transport stdio`. |
+| **Nix** | `nix profile install github:Tusk-PHP/lsp`, or `inputs.tusk-php.url = "github:Tusk-PHP/lsp"` in a flake and its `packages.${system}.default`. |
 | **AI agents** | `claude mcp add tusk-php -- tusk-php mcp --root "$(pwd)"`. [More agents](docs/ai-agents.md). |
 | **CI and the terminal** | `tusk-php check` reports the same diagnostics as your editor, with a baseline so CI fails only on new ones. [Command line](docs/command-line.md). |
 

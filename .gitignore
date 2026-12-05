@@ -23,3 +23,8 @@ testdata/sylius/
 testdata/woocommerce/
 testdata/mageos/
 testdata/.downloads/
+
+# Nix
+.direnv/
+result
+result-*

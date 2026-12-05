@@ -1,4 +1,4 @@
-.PHONY: build install test clean dev cross-build wasm conformance conformance-pr bench bench-install bench-self field-run field-baseline field-baseline-update filament-workspace reference-apps bench-reference
+.PHONY: build install test clean dev cross-build wasm vendor-hash conformance conformance-pr bench bench-install bench-self field-run field-baseline field-baseline-update filament-workspace reference-apps bench-reference
 
 VERSION ?= 0.19.0
 BINARY  := tusk-php
@@ -24,6 +24,9 @@ cross-build:
 
 wasm:
 	GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build $(LDFLAGS) -trimpath -o build/$(BINARY).wasm ./cmd/tusk-php/
+
+vendor-hash:
+	bash scripts/vendor-hash.sh
 
 conformance:
 	bash scripts/fetch-corpus.sh --tier all

@@ -41,6 +41,7 @@ make bench            # benchmark against the other servers
 make field-run ROOT=../framework PATHS=src   # diagnostics over a real project, as the server reports them
 make field-baseline   # frameworks and reference apps against testdata/field/*.baseline (NAME=laravel for one)
 make field-baseline-update   # rewrite those baselines after an intended change
+make vendor-hash      # sync nix/package.nix's vendorHash after go.mod or go.sum changes (needs Nix)
 make reference-apps   # fetch the reference apps: Filament demo, Sylius, WooCommerce, Mage-OS
 make bench-reference  # benchmark this server on them against bench/passmarks.json
 
