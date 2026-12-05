@@ -1,0 +1,67 @@
+name: Nix
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - go.mod
+      - go.sum
+      - flake.nix
+      - flake.lock
+      - 'nix/**'
+      - scripts/vendor-hash.sh
+      - .github/workflows/nix.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - go.mod
+      - go.sum
+      - flake.nix
+      - flake.lock
+      - 'nix/**'
+      - scripts/vendor-hash.sh
+      - .github/workflows/nix.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sync vendorHash with go.mod and go.sum
+        run: bash scripts/vendor-hash.sh
+
+      - name: Check the flake
+        run: nix flake check --print-build-logs
+
+      - name: Run the package
+        run: nix run . -- --version
+
+      - name: Build the dev shell
+        run: nix develop --command go version
+
+      - name: Require vendorHash to match go.mod and go.sum
+        run: |
+          if ! git diff --quiet -- nix/package.nix; then
+            hash="$(sed -n 's/^ *vendorHash = "\(sha256-[^"]*\)";$/\1/p' nix/package.nix)"
+            echo "::error file=nix/package.nix::vendorHash does not match go.mod and go.sum. Set it to ${hash}, or run make vendor-hash."
+            git diff -- nix/package.nix
+            exit 1
+          fi
