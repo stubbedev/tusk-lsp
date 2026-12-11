@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Tusk-PHP/lsp/internal/composer"
@@ -356,6 +357,50 @@ func BenchmarkReadOutsideFile(b *testing.B) {
 				mayRegisterNames(src, token.Latest)
 			}
 		})
+	}
+}
+
+// BenchmarkAuthorizationScanWorkspace measures the startup scan of a Laravel
+// app's registrations over the files the workspace hands it: set
+// TUSK_AUTH_WORKSPACE to the app, testdata/filament or a reference app, and
+// run it with -benchmem.
+func BenchmarkAuthorizationScanWorkspace(b *testing.B) {
+	root := os.Getenv("TUSK_AUTH_WORKSPACE")
+	if root == "" {
+		b.Skip("set TUSK_AUTH_WORKSPACE to the Laravel app to scan")
+	}
+	var files []string
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if name := entry.Name(); name == "vendor" || name == "node_modules" || name == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(path, ".php") {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	idx := symbols.NewIndex()
+	grammar := func(string) phpparser.GrammarRange { return phpparser.OnlyGrammar(token.Latest) }
+	var bytes int64
+	for _, path := range files {
+		if data, readErr := os.ReadFile(path); readErr == nil {
+			bytes += int64(len(data))
+		}
+	}
+	b.SetBytes(bytes)
+	b.ReportAllocs()
+	for b.Loop() {
+		auth := NewAuthorization(root, idx, grammar)
+		auth.ScanWorkspace(nil, files)
 	}
 }
 
