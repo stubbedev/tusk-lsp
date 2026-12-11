@@ -124,6 +124,28 @@ func TestViewNamesFollowViewsCreatedAndDeleted(t *testing.T) {
 	}
 }
 
+func TestViewNamesFollowAProviderNamespaceDirectory(t *testing.T) {
+	root, providers := providersFixture(t)
+	v := NewViews(root)
+	v.SetProviders(providers)
+	if names := v.ViewNames("courier::"); !slices.Equal(names, []string{"courier::components.badge", "courier::mail.welcome"}) {
+		t.Fatalf("the fixture's namespaced views are listed: %v", names)
+	}
+
+	created := writeFixture(t, root, "packages/courier/views/mail/goodbye.blade.php", "<p>Bye</p>")
+	if names := v.ViewNames("courier::"); slices.Contains(names, "courier::mail.goodbye") {
+		t.Fatalf("namespaced views are listed once, not on every request: %v", names)
+	}
+	v.FilesChanged([]string{filepath.Join(root, "app", "Http", "Kernel.php")})
+	if names := v.ViewNames("courier::"); slices.Contains(names, "courier::mail.goodbye") {
+		t.Fatalf("a change outside the namespace's directory keeps the list: %v", names)
+	}
+	v.FilesChanged([]string{created})
+	if names := v.ViewNames("courier::"); !slices.Contains(names, "courier::mail.goodbye") {
+		t.Fatalf("a view created in a registered namespace directory is listed: %v", names)
+	}
+}
+
 func TestViewsKnownFollowsTheViewConfig(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "resources/views/welcome.blade.php", "<h1>Hi</h1>")

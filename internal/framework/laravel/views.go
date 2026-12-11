@@ -60,7 +60,7 @@ func (v *Views) Invalidate() {
 // deleted, can change which views exist or where they are: a file under a
 // view directory, or the view and Livewire config.
 func (v *Views) FilesChanged(paths []string) {
-	watched := append(v.cache.Load().viewDirs(v.rootPath),
+	watched := append(v.watchedDirs(),
 		filepath.Join(v.rootPath, "config", "view.php"),
 		filepath.Join(v.rootPath, "config", "livewire.php"))
 	for _, path := range paths {
@@ -69,6 +69,24 @@ func (v *Views) FilesChanged(paths []string) {
 			return
 		}
 	}
+}
+
+// watchedDirs are the directories a view can be created in, changed or
+// deleted from: resources/views, Livewire's locations, and the directories
+// providers register a view namespace under, which hold views no walk of
+// resources/views finds.
+func (v *Views) watchedDirs() []string {
+	dirs := append([]string{}, v.cache.Load().viewDirs(v.rootPath)...)
+	if regs := v.providers.Get(); regs != nil {
+		for _, nsDirs := range regs.ViewNamespaces {
+			for _, dir := range nsDirs {
+				if within(dir, v.rootPath) {
+					dirs = append(dirs, dir)
+				}
+			}
+		}
+	}
+	return dirs
 }
 
 func (c *viewCache) viewDirs(rootPath string) []string {
