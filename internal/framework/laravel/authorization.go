@@ -10,10 +10,15 @@ import (
 	"sync"
 
 	"github.com/Tusk-PHP/lsp/internal/composer"
+	"github.com/Tusk-PHP/lsp/internal/parser"
 	phpparser "github.com/Tusk-PHP/lsp/internal/php/parser"
 	"github.com/Tusk-PHP/lsp/internal/symbols"
 	"github.com/Tusk-PHP/lsp/internal/textpos"
 )
+
+// usePolicyAttribute is the model attribute that names a model's policy,
+// checked before Laravel guesses one by naming convention.
+const usePolicyAttribute = `Illuminate\Database\Eloquent\Attributes\UsePolicy`
 
 // Ability is one way a Gate ability name is answered: a Gate::define()
 // call, or a method of a policy, registered with Gate::resource(),
@@ -64,6 +69,10 @@ type Authorization struct {
 	policyDirs []string
 	generation uint64
 	names      *authNames
+	// usePolicies is what each model's #[UsePolicy] attribute names, read
+	// for the index generation it was read from.
+	usePolicies      map[string]string
+	usePoliciesIndex uint64
 }
 
 type frameworkAuth struct {
@@ -210,12 +219,63 @@ func (a *Authorization) policyFor(names *authNames, model string) string {
 	if policy, ok := names.policies[strings.ToLower(model)]; ok {
 		return policy
 	}
+	if policy := a.usePolicy(model); policy != "" {
+		return policy
+	}
 	for _, candidate := range guessPolicyNames(model) {
 		if a.index.Lookup(candidate) != nil {
 			return candidate
 		}
 	}
 	return ""
+}
+
+// usePolicy returns the policy a model names with #[UsePolicy], which Gate
+// checks before guessing a policy's name. It is kept for the index
+// generation it was read from.
+func (a *Authorization) usePolicy(model string) string {
+	generation := a.index.Generation()
+	a.mu.Lock()
+	if a.usePoliciesIndex != generation {
+		a.usePolicies, a.usePoliciesIndex = map[string]string{}, generation
+	}
+	policy, ok := a.usePolicies[model]
+	a.mu.Unlock()
+	if ok {
+		return policy
+	}
+	policy = a.readUsePolicy(model)
+	a.mu.Lock()
+	a.usePolicies[model] = policy
+	a.mu.Unlock()
+	return policy
+}
+
+// readUsePolicy resolves the class a model's #[UsePolicy] attribute names
+// through the namespace block the model is declared in.
+func (a *Authorization) readUsePolicy(model string) string {
+	sym := a.index.Lookup(model)
+	if sym == nil {
+		return ""
+	}
+	attr := sym.Attribute(usePolicyAttribute)
+	if attr == nil {
+		return ""
+	}
+	value, _ := attr.Args.Get("policy", 0)
+	name, ok := strings.CutSuffix(value, "::class")
+	if !ok || name == "" {
+		return ""
+	}
+	source := a.index.GetFileSource(sym.URI)
+	if source == "" {
+		return ""
+	}
+	ns := parser.ParseFileIn(source, a.grammarOf(sym.URI)).NamespaceAt(sym.Range.Start.Line, sym.Range.Start.Character)
+	if ns == nil {
+		return ""
+	}
+	return ns.ResolveClassName(name)
 }
 
 func guessPolicyNames(model string) []string {

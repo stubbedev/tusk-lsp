@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Tusk-PHP/lsp/internal/symbols"
 )
 
 const authLSPProvider = `<?php
@@ -56,11 +58,11 @@ func authWorkspace(t *testing.T, view string) (h *lspHarness, viewURI, providerP
 	}
 	h = newHarness(t)
 	h.readResponse(h.send("initialize", map[string]interface{}{
-		"rootUri": "file://" + root, "capabilities": map[string]interface{}{}, "processId": nil,
+		"rootUri": symbols.PathToURI(root), "capabilities": map[string]interface{}{}, "processId": nil,
 	}))
 	h.notify("initialized", map[string]interface{}{})
 	time.Sleep(500 * time.Millisecond)
-	viewURI = "file://" + filepath.ToSlash(viewPath)
+	viewURI = symbols.PathToURI(viewPath)
 	h.notify("textDocument/didOpen", map[string]interface{}{
 		"textDocument": map[string]interface{}{"uri": viewURI, "languageId": "blade", "version": 1, "text": view},
 	})
@@ -110,7 +112,7 @@ func TestBladeGateDirectivesCompleteAbilities(t *testing.T) {
 	}
 
 	edited := strings.Replace(authLSPProvider, "view-dashboard", "manage-team", 1)
-	providerURI := "file://" + filepath.ToSlash(providerPath)
+	providerURI := symbols.PathToURI(providerPath)
 	h.notify("textDocument/didOpen", map[string]interface{}{
 		"textDocument": map[string]interface{}{"uri": providerURI, "languageId": "php", "version": 1, "text": authLSPProvider},
 	})

@@ -42,7 +42,7 @@ class Kernel {
 }
 
 func TestReadFrameworkAuthWithoutLaravel(t *testing.T) {
-	if got := readFrameworkAuth(t.TempDir(), phpparser.OnlyGrammar(token.Latest)); len(got.middleware) != 0 || len(got.resource) != 0 {
+	if got := readFrameworkAuth(t.TempDir(), func(string) phpparser.GrammarRange { return phpparser.OnlyGrammar(token.Latest) }); len(got.middleware) != 0 || len(got.resource) != 0 {
 		t.Errorf("readFrameworkAuth without vendor = %+v, want nothing", got)
 	}
 }

@@ -194,6 +194,29 @@ func TestAuthorizationAbilityForModel(t *testing.T) {
 	}
 }
 
+func TestUsePolicyAttributeNamesThePolicy(t *testing.T) {
+	root := t.TempDir()
+	idx := symbols.NewIndex()
+	uri := symbols.PathToURI(filepath.Join(root, "app", "Models", "Invoice.php"))
+	idx.IndexFile(uri, `<?php
+namespace App\Models;
+
+use App\Billing\TaxesPolicy;
+use Illuminate\Database\Eloquent\Attributes\UsePolicy;
+
+#[UsePolicy(TaxesPolicy::class)]
+class Invoice {}
+`)
+	auth := NewAuthorization(root, idx, func(string) phpparser.GrammarRange { return phpparser.OnlyGrammar(token.Latest) })
+	if got := auth.policyFor(&authNames{policies: map[string]string{}}, `App\Models\Invoice`); got != `App\Billing\TaxesPolicy` {
+		t.Errorf("a model's #[UsePolicy] names its policy: %q", got)
+	}
+	idx.IndexFile(uri, "<?php\nnamespace App\\Models;\n\nclass Invoice {}\n")
+	if got := auth.policyFor(&authNames{policies: map[string]string{}}, `App\Models\Invoice`); got != "" {
+		t.Errorf("a policy the attribute no longer names is not returned: %q", got)
+	}
+}
+
 func TestGuessPolicyNamesFollowsLaravel(t *testing.T) {
 	got := guessPolicyNames(`App\Models\Billing\Invoice`)
 	want := []string{
