@@ -56,16 +56,32 @@ func (p *Provider) SetConfig(cfg *config.Config) {
 	p.cfg.Store(cfg)
 }
 
+// envKeyHover describes the env key under the cursor at pos, over the key's
+// text, or is nil when the cursor isn't on one.
+func (p *Provider) envKeyHover(ctx *sourcectx.CursorContext, pos protocol.Position) *protocol.Hover {
+	if p.framework != "laravel" || p.envKeys == nil {
+		return nil
+	}
+	arg, ok := ctx.CallArg()
+	if !ok {
+		return nil
+	}
+	env, ok := frameworklaravel.EnvKeyArg(arg, p.index, ctx.File)
+	if !ok {
+		return nil
+	}
+	start := protocol.Position{Line: pos.Line, Character: pos.Character - len(env.Partial)}
+	key := protocol.Range{Start: start, End: protocol.Position{Line: pos.Line, Character: start.Character + len(env.Key)}}
+	return &protocol.Hover{Contents: protocol.MarkupContent{Kind: "markdown", Value: p.envKeys.Hover(env.Key)}, Range: &key}
+}
+
 func (p *Provider) GetHover(uri, source string, pos protocol.Position) *protocol.Hover {
-	doc := sourcectx.IndexedDocument(p.index, uri, source)
-	ctx := doc.At(pos)
+	ctx := sourcectx.Analyze(p.index, uri, source, pos)
 	if ctx == nil {
 		return nil
 	}
-	if p.framework == "laravel" && p.envKeys != nil {
-		if arg, ok := doc.StringArgumentAt(pos); ok && arg.Argument == 0 && frameworklaravel.ReadsEnv(arg.Called(p.index)) {
-			return &protocol.Hover{Contents: protocol.MarkupContent{Kind: "markdown", Value: p.envKeys.Hover(arg.Text)}, Range: &arg.Content}
-		}
+	if h := p.envKeyHover(ctx, pos); h != nil {
+		return h
 	}
 	r := p.engine.Resolver()
 	lines := r.Lines(source)

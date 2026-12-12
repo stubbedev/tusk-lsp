@@ -16,7 +16,6 @@ import (
 const (
 	envFile        = ".env"
 	envExampleFile = ".env.example"
-	envClass       = `Illuminate\Support\Env`
 )
 
 // EnvKeys knows the keys the dotenv files in a Laravel app's root assign:
@@ -204,17 +203,6 @@ func envFileRank(name string) int {
 		return 1
 	}
 	return 2
-}
-
-// ReadsEnv reports whether a call reads an env key as its first argument:
-// function is the fully qualified function a function call runs, or class
-// and method the fully qualified class and the method of a static call.
-// Those are Laravel's env() helper and Env::get() / Env::getOrFail().
-func ReadsEnv(function, class, method string) bool {
-	if function != "" {
-		return strings.EqualFold(function, "env")
-	}
-	return strings.EqualFold(class, envClass) && (strings.EqualFold(method, "get") || strings.EqualFold(method, "getOrFail"))
 }
 
 // Hover describes key by the files that assign it, never by its value.

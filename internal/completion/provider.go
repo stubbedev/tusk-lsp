@@ -124,21 +124,20 @@ func (p *Provider) GetCompletions(uri, source string, pos protocol.Position) []p
 	if pos.Character <= len(line) {
 		prefix = line[:pos.Character]
 	}
-	doc := sourcectx.IndexedDocument(p.index, uri, source)
-	ctx := doc.At(pos)
+	ctx := sourcectx.Analyze(p.index, uri, source, pos)
 	if ctx == nil {
 		return nil
-	}
-	if p.framework == "laravel" && p.envKeys != nil {
-		if arg, ok := doc.StringArgumentAt(pos); ok && arg.Argument == 0 && frameworklaravel.ReadsEnv(arg.Called(p.index)) {
-			return sanitizeCompletions(p.completeEnvKeys(arg))
-		}
 	}
 	file := ctx.File
 	arg, inArg := ctx.CallArg()
 	if inArg && p.framework == "laravel" && p.views != nil {
 		if viewCtx, ok := frameworklaravel.ViewNameArg(arg); ok {
 			return sanitizeCompletions(p.completeLaravelViews(viewCtx))
+		}
+	}
+	if inArg && p.framework == "laravel" && p.envKeys != nil {
+		if envCtx, ok := frameworklaravel.EnvKeyArg(arg, p.index, file); ok {
+			return sanitizeCompletions(p.completeEnvKeys(envCtx, pos))
 		}
 	}
 	rk := newNameRanker(file.Namespace, file.Uses)

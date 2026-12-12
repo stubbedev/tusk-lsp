@@ -8,6 +8,7 @@ import (
 	"github.com/Tusk-PHP/lsp/internal/php/ast"
 	phpparser "github.com/Tusk-PHP/lsp/internal/php/parser"
 	"github.com/Tusk-PHP/lsp/internal/php/token"
+	"github.com/Tusk-PHP/lsp/internal/symbols"
 )
 
 func callArgAt(code string) (ast.CallArg, bool) {
@@ -182,6 +183,60 @@ func TestIsConfigKeyArg(t *testing.T) {
 			arg, ok := callArgAt(tt.code)
 			if got := ok && IsConfigKeyArg(arg); got != tt.want {
 				t.Fatalf("IsConfigKeyArg = %v, want %v (%#v)", got, tt.want, arg)
+			}
+		})
+	}
+}
+
+func TestEnvKeyArgReadsLaravelsEnvReadersByTheirResolvedNames(t *testing.T) {
+	idx := symbols.NewIndex()
+	idx.IndexFile("file:///helpers.php", "<?php\nnamespace App\\Own;\nfunction env($k) {}\n")
+	tests := []struct {
+		name        string
+		code        string
+		wantOK      bool
+		wantKey     string
+		wantPartial string
+	}{
+		{"env helper", "env('APP_|')", true, "APP_", "APP_"},
+		{"cursor inside the key", "env(\"AP|P_NAME\", 'x')", true, "APP_NAME", "AP"},
+		{"empty string", "env('|')", true, "", ""},
+		{"fully qualified env", "\\env('A|')", true, "A", "A"},
+		{"unclosed key before more code", "env('APP_|\n$x = 1;\n", true, "APP_", "APP_"},
+		{"key on a later line than its quote", "env('A\nB|')", false, "", ""},
+		{"global fallback in a namespace", "namespace App;\nenv('A|');", true, "A", "A"},
+		{"the namespace's own env", "namespace App\\Own;\nenv('A|');", false, "", ""},
+		{"global env past the namespace's own", "namespace App\\Own;\n\\env('A|');", true, "A", "A"},
+		{"env imported from the app", "use function App\\Own\\env;\nenv('A|');", false, "", ""},
+		{"second argument", "env('A', 'de|f')", false, "", ""},
+		{"in an array", "env(['A|'])", false, "", ""},
+		{"concatenated", "env('A' . 'B|')", false, "", ""},
+		{"Env::get imported", "use Illuminate\\Support\\Env;\nEnv::get('A|');", true, "A", "A"},
+		{"Env::getOrFail imported", "use Illuminate\\Support\\Env;\nEnv::getOrFail('A|');", true, "A", "A"},
+		{"Env aliased", "use Illuminate\\Support\\Env as Dotenv;\nDotenv::get('A|');", true, "A", "A"},
+		{"Env fully qualified in a namespace", "namespace App;\n\\Illuminate\\Support\\Env::get('A|');", true, "A", "A"},
+		{"Env qualified relative to the namespace", "namespace App;\nIlluminate\\Support\\Env::get('A|');", false, "", ""},
+		{"Env::set", "use Illuminate\\Support\\Env;\nEnv::set('A|');", false, "", ""},
+		{"Env not imported", "Env::get('A|');", false, "", ""},
+		{"a method named env", "$request->env('A|');", false, "", ""},
+		{"config", "config('A|');", false, "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			source := "<?php\n" + tt.code
+			at := strings.Index(source, "|")
+			source = source[:at] + source[at+1:]
+			tree := parser.ParseTree(source, token.Latest)
+			arg, ok := ast.CallArgAt(tree, source, uint32(at))
+			var env EnvKeyContext
+			if ok {
+				env, ok = EnvKeyArg(arg, idx, parser.FileNodeOf(source, tree))
+			}
+			if ok != tt.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, tt.wantOK)
+			}
+			if ok && (env.Key != tt.wantKey || env.Partial != tt.wantPartial) {
+				t.Fatalf("key %q partial %q, want %q %q", env.Key, env.Partial, tt.wantKey, tt.wantPartial)
 			}
 		})
 	}

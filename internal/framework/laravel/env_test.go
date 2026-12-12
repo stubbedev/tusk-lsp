@@ -135,28 +135,6 @@ func TestEnvKeysMatchingIgnoresCaseAndNamesTheFiles(t *testing.T) {
 	}
 }
 
-func TestReadsEnvNamesLaravelsEnvReaders(t *testing.T) {
-	cases := []struct {
-		function, class, method string
-		want                    bool
-	}{
-		{"env", "", "", true},
-		{"ENV", "", "", true},
-		{"App\\Support\\env", "", "", false},
-		{"config", "", "", false},
-		{"", "Illuminate\\Support\\Env", "get", true},
-		{"", "Illuminate\\Support\\Env", "getOrFail", true},
-		{"", "Illuminate\\Support\\Env", "set", false},
-		{"", "Env", "get", false},
-		{"", "", "", false},
-	}
-	for _, tc := range cases {
-		if got := ReadsEnv(tc.function, tc.class, tc.method); got != tc.want {
-			t.Errorf("ReadsEnv(%q, %q, %q) = %v, want %v", tc.function, tc.class, tc.method, got, tc.want)
-		}
-	}
-}
-
 func TestEnvKeysHoverNamesTheFilesNotTheValues(t *testing.T) {
 	root := t.TempDir()
 	writeEnvFiles(t, root, map[string]string{".env": "DB_PASSWORD=hunter2\n", ".env.example": "DB_PASSWORD=example-secret\n"})

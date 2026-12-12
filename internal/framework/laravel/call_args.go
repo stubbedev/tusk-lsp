@@ -2,8 +2,13 @@ package laravel
 
 import (
 	"slices"
+	"strings"
 
+	"github.com/Tusk-PHP/lsp/internal/parser"
 	"github.com/Tusk-PHP/lsp/internal/php/ast"
+	"github.com/Tusk-PHP/lsp/internal/php/token"
+	"github.com/Tusk-PHP/lsp/internal/resolve"
+	"github.com/Tusk-PHP/lsp/internal/symbols"
 )
 
 const (
@@ -22,7 +27,18 @@ const (
 	translationFacade = "Lang"
 	appHelper         = "app"
 	translatorBinding = "translator"
+	envHelper         = "env"
+	envClass          = `Illuminate\Support\Env`
 )
+
+var envClassMethods = []string{"get", "getOrFail"}
+
+// EnvKeyContext is the env key a string argument names: Key is its text on
+// the line the string starts, Partial the part before the cursor.
+type EnvKeyContext struct {
+	Key     string
+	Partial string
+}
 
 type ConfigCall struct {
 	Repository bool
@@ -81,4 +97,40 @@ func isTranslatorCall(arg ast.CallArg) bool {
 	}
 	function, binding, ok := arg.ReceiverCall()
 	return ok && function == appHelper && binding == translatorBinding
+}
+
+// EnvKeyArg reads the env key arg names when it is the first argument of
+// Laravel's env() helper, Env::get() or Env::getOrFail(). The function and
+// class are resolved through file's namespace and imports, with PHP's
+// fallback to the global function, so an app's own env() or another Env
+// class doesn't count.
+func EnvKeyArg(arg ast.CallArg, index *symbols.Index, file *parser.FileNode) (EnvKeyContext, bool) {
+	if arg.Index != 0 || arg.InArray || arg.Value != ast.ArgString || strings.ContainsAny(arg.Partial, "\r\n") || !readsEnv(arg, index, file) {
+		return EnvKeyContext{}, false
+	}
+	key, _, _ := strings.Cut(arg.Text, "\n")
+	return EnvKeyContext{Key: strings.TrimSuffix(key, "\r"), Partial: arg.Partial}, true
+}
+
+func readsEnv(arg ast.CallArg, index *symbols.Index, file *parser.FileNode) bool {
+	switch call := arg.Call.(type) {
+	case *ast.Call:
+		name := asWritten(arg.Function, call.Callee)
+		return strings.EqualFold(resolve.CalledFunctionFQN(index, name, file.Namespace, file.Uses), envHelper)
+	case *ast.StaticCall:
+		if !slices.ContainsFunc(envClassMethods, func(m string) bool { return strings.EqualFold(m, arg.Method) }) {
+			return false
+		}
+		return strings.EqualFold(parser.ResolveImportedName(asWritten(arg.Class, call.Class), file.Namespace, file.Uses, "class"), envClass)
+	}
+	return false
+}
+
+// asWritten puts back the leading `\` that ast.CallArg drops from a fully
+// qualified function or class name.
+func asWritten(name string, e ast.Expr) string {
+	if fetch, ok := e.(*ast.ConstFetch); ok && fetch.Name.Kind == token.NameFullyQualified {
+		return `\` + name
+	}
+	return name
 }
