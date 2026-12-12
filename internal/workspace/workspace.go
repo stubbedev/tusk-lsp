@@ -307,8 +307,10 @@ func (ws *Bootstrapped) indexComposerDependencies(editorOwns func(path string) b
 		case entry.IsFile && editorOwns(entry.Path):
 		case entry.IsFile:
 			if content, err := textpos.ReadText(entry.Path); err == nil {
-				ws.Index.IndexFileWithSource(symbols.PathToURI(entry.Path), content, symbols.SourceProject)
-				ws.ValidationExtensions.IndexFile(symbols.PathToURI(entry.Path), content)
+				uri := symbols.PathToURI(entry.Path)
+				ws.Index.IndexFileWithSource(uri, content, symbols.SourceProject)
+				ws.ValidationExtensions.IndexFile(uri, content)
+				ws.ValidationHelpers.IndexFile(uri, content)
 			}
 		case entry.IsVendor:
 			_ = filepath.WalkDir(entry.Path, func(path string, d fs.DirEntry, err error) error {

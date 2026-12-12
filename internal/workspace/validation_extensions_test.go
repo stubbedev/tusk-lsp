@@ -79,3 +79,16 @@ func TestValidationExtensionsFollowComposerPackages(t *testing.T) {
 		t.Error("the project's own rule stays")
 	}
 }
+
+func TestValidationHelpersFollowComposerAutoloadFiles(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"composer.json":       `{"autoload": {"files": ["bootstrap/rules.php"]}}`,
+		"bootstrap/rules.php": "<?php\nclass Rules {\n    public static function check(array $input) { Illuminate\\Support\\Facades\\Validator::make($input, ['name' => self::nameRules()]); }\n    public static function nameRules() { return ['string']; }\n}\n",
+	})
+	ws := New(Options{RootPath: root, Framework: "laravel", Config: config.DefaultConfig(), Logger: log.New(io.Discard, "", 0), BuiltinProfile: symbols.BuiltinProfile{PHPVersion: "8.3"}})
+	ws.IndexComposerDependencies()
+	if form, ok := ws.ValidationHelpers.Form(ws.Index, "Rules", "nameRules"); !ok || form != frameworklaravel.FieldRules {
+		t.Errorf("a helper in a Composer autoload file: %v %v", form, ok)
+	}
+}
