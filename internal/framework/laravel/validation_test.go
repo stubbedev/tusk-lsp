@@ -569,3 +569,23 @@ func TestValidationExtensionsReadEachFileInItsGrammar(t *testing.T) {
 		t.Errorf("in PHP 7.4 `#[` starts a comment: %q", got)
 	}
 }
+
+func TestKeyedTellsARulesArrayFromAFieldsRules(t *testing.T) {
+	for src, want := range map[string]bool{
+		"<?php ['name' => 'required'];":          true,
+		"<?php ['required', 'name' => 'max:5'];": true,
+		"<?php ['required', 'max:5'];":           false,
+		"<?php [];":                              false,
+	} {
+		var array *ast.Array
+		ast.Walk(phpparser.Parse(src, token.Latest), func(n ast.Node) bool {
+			if a, ok := n.(*ast.Array); ok && array == nil {
+				array = a
+			}
+			return array == nil
+		})
+		if array == nil || keyed(array) != want {
+			t.Errorf("%s: keyed %v, want %v", src, array != nil && keyed(array), want)
+		}
+	}
+}

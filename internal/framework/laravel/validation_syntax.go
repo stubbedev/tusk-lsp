@@ -242,20 +242,33 @@ func (w *ruleWalk) rules(rules *ast.Array) {
 		if item == nil || item.Key == nil || item.Unpack || !w.keep(item.Span) {
 			continue
 		}
-		switch value := item.Value.(type) {
-		case *ast.Literal:
-			w.ruleString(value, true)
-		case *ast.Array:
-			for _, rule := range value.Items {
-				if rule == nil || rule.Key != nil || rule.Unpack {
-					continue
-				}
-				if lit, ok := rule.Value.(*ast.Literal); ok {
-					w.ruleString(lit, false)
-				}
+		w.fieldRules(item.Value)
+	}
+}
+
+func (w *ruleWalk) fieldRules(value ast.Expr) {
+	switch value := value.(type) {
+	case *ast.Literal:
+		w.ruleString(value, true)
+	case *ast.Array:
+		for _, rule := range value.Items {
+			if rule == nil || rule.Key != nil || rule.Unpack {
+				continue
+			}
+			if lit, ok := rule.Value.(*ast.Literal); ok {
+				w.ruleString(lit, false)
 			}
 		}
 	}
+}
+
+func keyed(a *ast.Array) bool {
+	for _, item := range a.Items {
+		if item != nil && item.Key != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *ruleWalk) ruleString(lit *ast.Literal, piped bool) {
