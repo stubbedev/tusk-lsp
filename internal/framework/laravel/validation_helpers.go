@@ -25,8 +25,11 @@ const maxHelperDepth = 4
 // as validation rules: `'password' => $this->passwordRules()`,
 // `...$this->profileRules()` or `Validator::make($input, self::rules())`,
 // and the methods those return their rules from in turn. Calls on $this,
-// self, static and a named class are followed; each project file's are
-// replaced when it is indexed again. A nil *ValidationHelpers knows none.
+// self, static and a named class are followed. Where a call's receiver
+// decides whether an argument is rules ($this->validate(), a typed
+// $request->validate()), its class is recorded and the hierarchy is asked
+// at query time, as the rule walker does. Each project file's are replaced
+// when it is indexed again. A nil *ValidationHelpers knows none.
 type ValidationHelpers struct {
 	grammarOf func(uri string) phpparser.GrammarRange
 	mu        sync.Mutex
@@ -42,7 +45,47 @@ type fileHelpers struct {
 type helperUse struct {
 	method, owner string
 	form          RulesForm
-	rulesClass    bool
+	site          useSite
+}
+
+// useSite is where a helper's returned value is passed, for the query to
+// decide from the class hierarchy whether that place takes rules.
+type useSite struct {
+	kind siteKind
+	// subject is the class whose rules() returns the value, or the class of
+	// the receiver of call.
+	subject string
+	// call, in lower case, takes the value as its argument at position, or
+	// as its named rules argument when position is namedRules.
+	call     string
+	position int
+}
+
+type siteKind uint8
+
+const (
+	// alwaysRules is a place that takes rules whatever the classes:
+	// Validator::make() and validator().
+	alwaysRules siteKind = iota + 1
+	// rulesMethod is what subject's rules() returns: rules when subject is
+	// a form request.
+	rulesMethod
+	// methodArgument is an argument of a call on a receiver of class
+	// subject: rules when methodRulesPosition says so.
+	methodArgument
+)
+
+const namedRules = -1
+
+func (s useSite) takesRules(index *symbols.Index) bool {
+	switch s.kind {
+	case alwaysRules:
+		return true
+	case rulesMethod:
+		return index.IsSubtypeOf(s.subject, formRequest)
+	}
+	at := methodRulesPosition(s.call, func() string { return s.subject }, index.IsSubtypeOf)
+	return at >= 0 && (s.position == at || s.position == namedRules)
 }
 
 // helperEdge says method of owner supplies form when method from of
@@ -119,13 +162,9 @@ func (h *ValidationHelpers) form(index *symbols.Index, class, method string, dep
 	}
 	uses, edges := h.named(method)
 	for _, u := range uses {
-		if !index.IsSubtypeOf(u.owner, class) {
-			continue
+		if index.IsSubtypeOf(u.owner, class) && u.site.takesRules(index) {
+			return u.form, true
 		}
-		if u.rulesClass && !isRulesClass(index, u.owner) {
-			continue
-		}
-		return u.form, true
 	}
 	for _, e := range edges {
 		if !index.IsSubtypeOf(e.owner, class) {
@@ -159,10 +198,6 @@ func (h *ValidationHelpers) named(method string) ([]helperUse, []helperEdge) {
 	return uses, edges
 }
 
-func isRulesClass(index *symbols.Index, class string) bool {
-	return index.IsSubtypeOf(class, formRequest)
-}
-
 func helpersIn(src string, grammars phpparser.GrammarRange) fileHelpers {
 	if !strings.Contains(src, "alidat") && !strings.Contains(src, "rules") {
 		return fileHelpers{}
@@ -178,7 +213,10 @@ type helperScan struct {
 	src   string
 	names fileNames
 	class string
-	found fileHelpers
+	// params are the classes the current method's parameters are typed as,
+	// by variable name.
+	params map[string]string
+	found  fileHelpers
 }
 
 func (s *helperScan) statement(stmt ast.Stmt) {
@@ -213,22 +251,37 @@ func (s *helperScan) members(name string, members []ast.Member) {
 			if m.Body == nil {
 				continue
 			}
+			s.params = s.paramClasses(m.Params)
 			s.calls(m.Body)
+			s.params = nil
 			method := strings.ToLower(m.Name.Text(s.src))
 			s.returns(m.Body, func(value ast.Expr) {
 				if method == "rules" {
-					s.rulesValue(value, RulesArray, true)
+					s.rulesValue(value, RulesArray, useSite{kind: rulesMethod, subject: s.class})
 				}
 				s.returned(method, value)
 			})
-		case *ast.Property:
-			for _, item := range m.Items {
-				if rules, ok := item.Default.(*ast.Array); ok && item.Var.Text(s.src) == "$rules" {
-					s.rulesValue(rules, RulesArray, true)
-				}
-			}
 		}
 	}
+}
+
+func (s *helperScan) paramClasses(params []*ast.Param) map[string]string {
+	var classes map[string]string
+	for _, p := range params {
+		t := p.Type
+		if nullable, ok := t.(*ast.NullableType); ok {
+			t = nullable.Inner
+		}
+		named, ok := t.(*ast.NamedType)
+		if !ok || p.Var == nil {
+			continue
+		}
+		if classes == nil {
+			classes = map[string]string{}
+		}
+		classes[p.Var.Text(s.src)] = s.names.resolve(named.Name.Text(s.src))
+	}
+	return classes
 }
 
 func (s *helperScan) returns(body ast.Node, visit func(ast.Expr)) {
@@ -276,9 +329,9 @@ func (s *helperScan) returned(from string, value ast.Expr) {
 	}
 }
 
-func (s *helperScan) rulesValue(value ast.Expr, form RulesForm, rulesClass bool) {
+func (s *helperScan) rulesValue(value ast.Expr, form RulesForm, site useSite) {
 	use := func(method, owner string, form RulesForm) {
-		s.found.uses = append(s.found.uses, helperUse{method: method, owner: owner, form: form, rulesClass: rulesClass})
+		s.found.uses = append(s.found.uses, helperUse{method: method, owner: owner, form: form, site: site})
 	}
 	if method, owner, ok := s.helperCall(value); ok {
 		use(method, owner, form)
@@ -311,7 +364,7 @@ func (s *helperScan) calls(root ast.Node) {
 		case *ast.ClassDecl, *ast.FunctionDecl:
 			return false
 		case *ast.MethodCall:
-			s.rulesArg(n.Args, s.methodRulesArg(n))
+			s.methodCall(n)
 		case *ast.StaticCall:
 			if class, ok := n.Class.(*ast.ConstFetch); ok {
 				switch strings.ToLower(memberName(s.src, n.Name)) {
@@ -330,39 +383,68 @@ func (s *helperScan) calls(root ast.Node) {
 	})
 }
 
-func (s *helperScan) methodRulesArg(call *ast.MethodCall) int {
-	switch strings.ToLower(memberName(s.src, call.Name)) {
-	case "validate":
-		return s.controllerShift(call, 0)
-	case "validatewithbag":
-		return 1 + s.controllerShift(call, 1)
-	case "validateonly":
-		return 1
+// methodCall records the helpers in the arguments of a call that may take
+// rules, with the class of its receiver, so the query decides from the
+// hierarchy which argument is rules. A receiver whose class the file
+// doesn't say is left out.
+func (s *helperScan) methodCall(call *ast.MethodCall) {
+	method := strings.ToLower(memberName(s.src, call.Name))
+	if !mayTakeRules(method) {
+		return
 	}
-	return -1
+	subject := s.receiverClass(call.Object)
+	if subject == "" {
+		return
+	}
+	for i, arg := range call.Args.Args {
+		if arg.Unpack {
+			return
+		}
+		site := useSite{kind: methodArgument, subject: subject, call: method, position: i}
+		if arg.Name != nil {
+			if arg.Name.Text(s.src) != "rules" {
+				continue
+			}
+			site.position = namedRules
+		}
+		s.rulesValue(arg.Value, RulesArray, site)
+	}
 }
 
-func (s *helperScan) controllerShift(call *ast.MethodCall, at int) int {
-	object, ok := call.Object.(*ast.Variable)
-	if !ok || object.Text(s.src) != "$this" || len(call.Args.Args) < at+2 {
-		return 0
+// mayTakeRules reports whether a call to method takes rules on some
+// receiver: methodRulesPosition only asks for the receiver's class then.
+func mayTakeRules(method string) bool {
+	asked := false
+	methodRulesPosition(method, func() string { asked = true; return "" }, nil)
+	return asked
+}
+
+// receiverClass is the class of a call's receiver as the file says it:
+// $this in a class, a parameter typed with a class, or request().
+func (s *helperScan) receiverClass(e ast.Expr) string {
+	switch e := e.(type) {
+	case *ast.Variable:
+		name := e.Text(s.src)
+		if name == "$this" {
+			return s.class
+		}
+		return s.params[name]
+	case *ast.Call:
+		callee, ok := e.Callee.(*ast.ConstFetch)
+		if ok && len(e.Args.Args) == 0 && strings.EqualFold(strings.TrimPrefix(callee.Name.Text(s.src), `\`), "request") {
+			return httpRequest
+		}
 	}
-	if _, isVar := call.Args.Args[at].Value.(*ast.Variable); isVar {
-		return 1
-	}
-	return 0
+	return ""
 }
 
 func (s *helperScan) rulesArg(args *ast.ArgList, position int) {
-	if position < 0 {
-		return
-	}
 	for i, arg := range args.Args {
 		if arg.Unpack {
 			return
 		}
 		if (arg.Name != nil && arg.Name.Text(s.src) == "rules") || (arg.Name == nil && i == position) {
-			s.rulesValue(arg.Value, RulesArray, false)
+			s.rulesValue(arg.Value, RulesArray, useSite{kind: alwaysRules})
 			return
 		}
 	}

@@ -352,3 +352,32 @@ func TestValidationRuleCompletionInHelperMethods(t *testing.T) {
 		t.Errorf("currentPasswordRules() is used nowhere: %q", got)
 	}
 }
+
+func TestValidationRuleCompletionSkipsWhatOtherArgumentsReturn(t *testing.T) {
+	p, helpers := validationProviderWithHelpers(t)
+	const src = `<?php
+namespace App\Livewire;
+
+class CreatePost extends \Livewire\Component
+{
+    public function save(array $rules)
+    {
+        $this->validate($rules, $this->messages());
+        $this->schema->validate($this->payload());
+    }
+
+    public function messages() { return ['name.required' => 're|^']; }
+    public function payload() { return ['title' => 'requ']; }
+}
+`
+	const uri = "file:///app/Livewire/CreatePost.php"
+	helpers.IndexFile(uri, strings.Replace(src, "|^", "", 1))
+	if got := labels(completeValidationAtMarker(t, p, src)); strings.Contains(got, "required") {
+		t.Errorf("a Livewire component's messages() is no rules: %q", got)
+	}
+	payload := strings.Replace(strings.Replace(src, "'re|^'", "'re'", 1), "'requ'", "'requ|^'", 1)
+	helpers.IndexFile(uri, strings.Replace(payload, "|^", "", 1))
+	if got := labels(completeValidationAtMarker(t, p, payload)); strings.Contains(got, "required") {
+		t.Errorf("what an untyped receiver's validate() takes is no rules: %q", got)
+	}
+}

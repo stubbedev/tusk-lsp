@@ -16,13 +16,15 @@ const helperFixture = `<?php
 namespace App\Services;
 
 use App\Rules\PostRules;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 
 class Importer
 {
     use \App\Concerns\NameRules;
+    use \Illuminate\Foundation\Validation\ValidatesRequests;
 
-    public function run(array $data, $request)
+    public function run(array $data, Request $request)
     {
         Validator::make($data, ['title' => self::titleRules(), 'body' => PostRules::body(), ...$this->rules()], ['title.required' => $this->messages()]);
         $request->validate(['slug' => static::slugRules()]);
@@ -98,6 +100,7 @@ namespace App {
 use Illuminate\Support\Facades\Validator;
 
 Validator::make($data, ['top' => Rules::topRules(), 'self' => self::nothing()]);
+Validator::make(...$arguments);
 
 trait SharedRules
 {
@@ -105,18 +108,30 @@ trait SharedRules
     abstract public function declared();
 }
 
+class Component
+{
+    public function save($field, $rules)
+    {
+        $this->validateOnly($field, ['only' => $this->onlyRules()]);
+        $this->validate(['livewire' => $this->livewireRules()], $this->messages());
+        $this->validate($rules, $this->messages());
+    }
+
+    public function onlyRules() { return ['string']; }
+    public function livewireRules() { return ['string']; }
+    public function messages() { return []; }
+}
+
 class Form
 {
-    use SharedRules;
+    use SharedRules, \Illuminate\Foundation\Validation\ValidatesRequests;
 
     protected $rules = ['title' => 'required'];
 
-    public function save($request, $field)
+    public function save(\Illuminate\Http\Request $request, $field)
     {
         $this->validateWithBag('bag', $request, ['bagged' => $this->baggedRules()]);
-        $this->validateOnly($field, ['only' => $this->onlyRules()]);
-        $this->validate(['livewire' => $this->livewireRules(), 'shared' => $this->sharedRules()], $this->messages());
-        $this->validate($request, ['controller' => $this->controllerRules(), 'self' => self::selfRules()]);
+        $this->validate($request, ['controller' => $this->controllerRules(), 'self' => self::selfRules(), 'shared' => $this->sharedRules()]);
         validator($data, ['helper' => $this->validatorRules()]);
         $request->validate($this->dynamicRules);
         $request->validate([, 'a' => 'required', 'b' => $other->rules(), 'c' => $class::rules(), 'd' => parent::rules()]);
@@ -134,8 +149,6 @@ class Form
     public function rules() { return ['r' => $this->notARequestsRules()]; }
 
     public function baggedRules() { return ['string']; }
-    public function onlyRules() { return ['string']; }
-    public function livewireRules() { return ['string']; }
     public function controllerRules() { return ['string']; }
     public static function selfRules() { return ['string']; }
     public function validatorRules() { return ['string']; }
@@ -171,8 +184,9 @@ func TestValidationHelpersFollowEveryCallForm(t *testing.T) {
 		{`App\Rules`, "topRules", FieldRules},
 		{`App\SharedRules`, "sharedRules", FieldRules},
 		{`App\Form`, "baggedRules", FieldRules},
-		{`App\Form`, "onlyRules", FieldRules},
-		{`App\Form`, "livewireRules", FieldRules},
+		{`App\Component`, "onlyRules", 0},
+		{`App\Component`, "livewireRules", 0},
+		{`App\Component`, "messages", 0},
 		{`App\Form`, "controllerRules", FieldRules},
 		{`App\Form`, "selfRules", FieldRules},
 		{`App\Form`, "validatorRules", FieldRules},
@@ -193,7 +207,7 @@ func TestValidationHelpersFollowEveryCallForm(t *testing.T) {
 		{`App\Form`, "stale", 0},
 		{`App\Other`, "baggedRules", 0},
 		{`App\Other`, "aliasedRules", 0},
-		{"", "livewireRules", 0},
+		{"", "baggedRules", 0},
 	} {
 		form, ok := h.Form(idx, tc.class, tc.method)
 		if ok != (tc.want != 0) || form != tc.want {
@@ -260,6 +274,71 @@ func TestRuleStringsInHelperMethodsAndMayHoldRules(t *testing.T) {
 	} {
 		if got := rules.MayHoldRules(tc.tokens, tc.src, tc.class, tc.method); got != tc.want {
 			t.Errorf("MayHoldRules(%s::%s) = %v, want %v", tc.class, tc.method, got, tc.want)
+		}
+	}
+}
+
+const helperReceiverFixture = `<?php
+namespace App;
+
+use Illuminate\Http\Request;
+use Livewire\Component;
+
+class SchemaImporter
+{
+    public function run(Request $request, $untyped)
+    {
+        $this->schema->validate($this->payload());
+        $untyped->validate(['a' => $this->untypedRules()]);
+        $request->validate(['b' => $this->typedRules()]);
+        request()->validate(['c' => $this->helperRequestRules()]);
+        $request->validate(messages: ['x' => $this->namedMessages()], rules: ['d' => $this->namedRules()]);
+        $request->other(['e' => $this->otherRules()]);
+    }
+
+    public function payload() { return ['title' => 'Hello']; }
+    public function untypedRules() { return ['string']; }
+    public function typedRules() { return ['string']; }
+    public function helperRequestRules() { return ['string']; }
+    public function namedMessages() { return 'Needed'; }
+    public function namedRules() { return ['string']; }
+    public function otherRules() { return ['string']; }
+}
+
+class CreatePost extends Component
+{
+    public function save(array $rules)
+    {
+        $this->validate($rules, $this->messages());
+    }
+
+    public function messages() { return ['name.required' => 'Please enter a name']; }
+}
+`
+
+func TestValidationHelpersTypeTheReceiverAtQueryTime(t *testing.T) {
+	idx := symbols.NewIndex()
+	idx.IndexFileWithSource("file:///vendor/Request.php", "<?php\nnamespace Illuminate\\Http;\nclass Request {}\n", symbols.SourceVendor)
+	idx.IndexFileWithSource("file:///vendor/Component.php", "<?php\nnamespace Livewire;\nclass Component {}\n", symbols.SourceVendor)
+	idx.IndexFileWithSource("file:///app/Helpers.php", helperReceiverFixture, symbols.SourceProject)
+	h := NewValidationHelpers(idx.GrammarOf)
+	h.IndexFile("file:///app/Helpers.php", helperReceiverFixture)
+	for _, tc := range []struct {
+		class, method string
+		want          RulesForm
+	}{
+		{`App\SchemaImporter`, "payload", 0},
+		{`App\SchemaImporter`, "untypedRules", 0},
+		{`App\SchemaImporter`, "typedRules", FieldRules},
+		{`App\SchemaImporter`, "helperRequestRules", FieldRules},
+		{`App\SchemaImporter`, "namedMessages", 0},
+		{`App\SchemaImporter`, "namedRules", FieldRules},
+		{`App\SchemaImporter`, "otherRules", 0},
+		{`App\CreatePost`, "messages", 0},
+	} {
+		form, ok := h.Form(idx, tc.class, tc.method)
+		if ok != (tc.want != 0) || form != tc.want {
+			t.Errorf("%s::%s: %v %v, want %v", tc.class, tc.method, form, ok, tc.want)
 		}
 	}
 }
