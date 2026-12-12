@@ -523,6 +523,31 @@ func TestAnalyzeInString(t *testing.T) {
 	}
 }
 
+func TestAnalyzeInStringInterpolated(t *testing.T) {
+	for _, tc := range []struct {
+		src  string
+		want bool
+	}{
+		{"<?php\n$s = \"a| $name b\";\n", true},
+		{"<?php\n$s = \"a $na|me b\";\n", false},
+		{"<?php\n$s = \"a $name b|\";\n", true},
+		{"<?php\n$s = \"a $name b\";| $t = 1;\n", false},
+		{"<?php\n$s = `ls| $dir`;\n", true},
+		{"<?php\n$s = <<<EOT\nhel|lo $name\nEOT;\n", true},
+		{"<?php\n$s = <<<EOT\nhello $name\nEOT;\n$t| = 1;\n", false},
+		{"<?php\n$s = <<<EOT\nhello $name|\nEOT;\n", true},
+		{"<?php\n$s = <<<EOT\n|EOT;\n", true},
+	} {
+		at := strings.IndexByte(tc.src, '|')
+		src := tc.src[:at] + tc.src[at+1:]
+		pos := protocol.Position{Line: strings.Count(src[:at], "\n"), Character: at - strings.LastIndexByte(src[:at], '\n') - 1}
+		ctx := analyzeText("file:///a.php", src, pos, phpparser.OnlyGrammar(token.Latest))
+		if ctx == nil || ctx.InString != tc.want {
+			t.Errorf("%q: InString %v, want %v", tc.src, ctx != nil && ctx.InString, tc.want)
+		}
+	}
+}
+
 func TestAnalyzeInStringBeforeTheFirstToken(t *testing.T) {
 	src := "<p>intro</p>\n<?php echo 'x';\n"
 	if ctx := analyzeText("file:///a.php", src, protocol.Position{Line: 0, Character: 4}, phpparser.OnlyGrammar(token.Latest)); ctx != nil && ctx.InString {
