@@ -264,6 +264,46 @@ func TestRuleStringsInHelperMethodsAndMayHoldRules(t *testing.T) {
 	}
 }
 
+const helperChainFixture = `<?php
+namespace App;
+
+class Lib
+{
+    public static function name() { return ['required', 'string']; }
+}
+
+trait ProfileValidationRules
+{
+    protected function profileRules(): array
+    {
+        return ['name' => Lib::name()];
+    }
+}
+
+class UpdateProfile
+{
+    use ProfileValidationRules;
+
+    public function update(array $input)
+    {
+        \Illuminate\Support\Facades\Validator::make($input, $this->profileRules());
+    }
+}
+`
+
+func TestValidationHelpersKeepTheCallersClass(t *testing.T) {
+	idx := symbols.NewIndex()
+	idx.IndexFileWithSource("file:///app/Profile.php", helperChainFixture, symbols.SourceProject)
+	h := NewValidationHelpers(idx.GrammarOf)
+	h.IndexFile("file:///app/Profile.php", helperChainFixture)
+	if form, ok := h.Form(idx, `App\ProfileValidationRules`, "profileRules"); !ok || form != RulesArray {
+		t.Errorf("profileRules(): %v %v", form, ok)
+	}
+	if form, ok := h.Form(idx, `App\Lib`, "name"); !ok || form != FieldRules {
+		t.Errorf("Lib::name(), returned into a field of profileRules(): %v %v", form, ok)
+	}
+}
+
 func TestValidationHelpersReadEachFileInItsGrammar(t *testing.T) {
 	src := "<?php\nclass Rules {\n    public function store(\\Illuminate\\Http\\Request $request) {\n        #[Foo] $request->validate(['a' => $this->commented()]);\n        $request->validate(['b' => $this->plain()]);\n    }\n}\n"
 	idx := symbols.NewIndex()

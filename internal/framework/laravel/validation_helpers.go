@@ -45,11 +45,13 @@ type helperUse struct {
 	rulesClass    bool
 }
 
+// helperEdge says method of owner supplies form when method from of
+// fromClass, the caller, supplies fromForm.
 type helperEdge struct {
-	method, owner string
-	form          RulesForm
-	from          string
-	fromForm      RulesForm
+	method, owner   string
+	form            RulesForm
+	from, fromClass string
+	fromForm        RulesForm
 }
 
 // NewValidationHelpers returns an empty set of helpers, reading each file
@@ -129,7 +131,7 @@ func (h *ValidationHelpers) form(index *symbols.Index, class, method string, dep
 		if !index.IsSubtypeOf(e.owner, class) {
 			continue
 		}
-		if form, ok := h.form(index, e.owner, e.from, depth-1); ok && form == e.fromForm {
+		if form, ok := h.form(index, e.fromClass, e.from, depth-1); ok && form == e.fromForm {
 			return e.form, true
 		}
 	}
@@ -246,7 +248,7 @@ func (s *helperScan) returns(body ast.Node, visit func(ast.Expr)) {
 
 func (s *helperScan) returned(from string, value ast.Expr) {
 	edge := func(method, owner string, form, fromForm RulesForm) {
-		s.found.edges = append(s.found.edges, helperEdge{method: method, owner: owner, form: form, from: from, fromForm: fromForm})
+		s.found.edges = append(s.found.edges, helperEdge{method: method, owner: owner, form: form, from: from, fromClass: s.class, fromForm: fromForm})
 	}
 	if method, owner, ok := s.helperCall(value); ok {
 		edge(method, owner, RulesArray, RulesArray)
