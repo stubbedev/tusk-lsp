@@ -16,18 +16,31 @@ type dotenvScanner struct {
 	pos  int
 	line int
 	col  int
+	vars map[string]string
 }
 
+const byteOrderMark = "\uFEFF"
+
 // ParseDotenv reads the assignments of a dotenv file in the format
-// vlucas/phpdotenv reads: `KEY=value` lines, optionally prefixed with
-// `export`, `#` comments, and single- or double-quoted values that may span
-// lines. Lines it can't read as an assignment are skipped.
+// vlucas/phpdotenv 5 reads: `KEY=value` lines, optionally prefixed with
+// `export`, with the key optionally quoted, `#` comments, single-quoted
+// values taken literally, and double-quoted values with escapes. Quoted
+// values may span lines. `${KEY}` in an unquoted or double-quoted value is
+// replaced by the value of a key assigned earlier in the file, and kept as
+// written otherwise, as the process environment isn't read here. A leading
+// byte-order mark is skipped. Lines it can't read as an assignment are
+// skipped, where phpdotenv rejects the whole file.
+//
+// Unlike phpdotenv, and like Symfony's Dotenv, which reads its files here
+// too, `#` starts a comment in an unquoted value only after whitespace:
+// `A=foo#bar` is `foo#bar`, where phpdotenv reads `foo`.
 func ParseDotenv(content string) []DotenvEntry {
-	s := dotenvScanner{src: content}
+	s := dotenvScanner{src: strings.TrimPrefix(content, byteOrderMark), vars: map[string]string{}}
 	var entries []DotenvEntry
 	for !s.done() {
 		if entry, ok := s.assignment(); ok {
 			entries = append(entries, entry)
+			s.vars[entry.Key] = entry.Value
 		}
 		s.skipLine()
 	}
@@ -77,14 +90,12 @@ func (s *dotenvScanner) word() string {
 
 func (s *dotenvScanner) assignment() (DotenvEntry, bool) {
 	s.skipBlanks()
-	line, col := s.line, s.col
-	key := s.word()
-	if key == "export" && !s.done() && isDotenvBlank(s.peek()) {
+	line, col, key, ok := s.key()
+	if ok && key == "export" && !s.done() && isDotenvBlank(s.peek()) {
 		s.skipBlanks()
-		line, col = s.line, s.col
-		key = s.word()
+		line, col, key, ok = s.key()
 	}
-	if key == "" {
+	if !ok {
 		return DotenvEntry{}, false
 	}
 	s.skipBlanks()
@@ -96,13 +107,33 @@ func (s *dotenvScanner) assignment() (DotenvEntry, bool) {
 	return DotenvEntry{Key: key, Value: s.value(), Line: line, Column: col}, true
 }
 
+// key reads a key, bare or in matching quotes, and where its name starts.
+func (s *dotenvScanner) key() (line, col int, key string, ok bool) {
+	if s.done() || s.peek() != '"' && s.peek() != '\'' {
+		line, col = s.line, s.col
+		key = s.word()
+		return line, col, key, key != ""
+	}
+	quote := s.peek()
+	s.advance()
+	line, col = s.line, s.col
+	key = s.word()
+	if key == "" || s.done() || s.peek() != quote {
+		return 0, 0, "", false
+	}
+	s.advance()
+	return line, col, key, true
+}
+
 func (s *dotenvScanner) value() string {
 	if s.done() {
 		return ""
 	}
-	switch quote := s.peek(); quote {
-	case '"', '\'':
-		return s.quoted(quote)
+	switch s.peek() {
+	case '"':
+		return s.doubleQuoted()
+	case '\'':
+		return s.singleQuoted()
 	}
 	start := s.pos
 	for !s.done() && s.peek() != '\n' {
@@ -111,26 +142,45 @@ func (s *dotenvScanner) value() string {
 		}
 		s.advance()
 	}
-	return strings.TrimRight(s.src[start:s.pos], " \t\r")
+	return s.interpolate(strings.TrimRight(s.src[start:s.pos], " \t\r"))
 }
 
-func (s *dotenvScanner) quoted(quote byte) string {
+func (s *dotenvScanner) singleQuoted() string {
+	s.advance()
+	start := s.pos
+	for !s.done() && s.peek() != '\'' {
+		s.advance()
+	}
+	value := s.src[start:s.pos]
+	if !s.done() {
+		s.advance()
+	}
+	return value
+}
+
+func (s *dotenvScanner) doubleQuoted() string {
 	s.advance()
 	var out strings.Builder
 	for !s.done() {
 		c := s.peek()
-		if c == quote {
+		if c == '"' {
 			s.advance()
 			return out.String()
 		}
 		if c == '\\' && s.pos+1 < len(s.src) {
-			next := s.src[s.pos+1]
-			if decoded, ok := dotenvEscape(quote, next); ok {
+			if decoded, ok := dotenvEscape(s.src[s.pos+1]); ok {
 				out.WriteByte(decoded)
 				s.advance()
 				s.advance()
 				continue
 			}
+		}
+		if value, n, ok := s.variable(s.src[s.pos:]); ok {
+			out.WriteString(value)
+			for range n {
+				s.advance()
+			}
+			continue
 		}
 		out.WriteByte(c)
 		s.advance()
@@ -138,14 +188,46 @@ func (s *dotenvScanner) quoted(quote byte) string {
 	return out.String()
 }
 
-func dotenvEscape(quote, c byte) (byte, bool) {
-	if c == quote || c == '\\' {
-		return c, true
+// interpolate replaces each `${KEY}` in an unquoted value.
+func (s *dotenvScanner) interpolate(raw string) string {
+	if !strings.Contains(raw, "${") {
+		return raw
 	}
-	if quote == '\'' {
-		return 0, false
+	var out strings.Builder
+	for i := 0; i < len(raw); {
+		if value, n, ok := s.variable(raw[i:]); ok {
+			out.WriteString(value)
+			i += n
+			continue
+		}
+		out.WriteByte(raw[i])
+		i++
 	}
+	return out.String()
+}
+
+// variable reads the `${KEY}` rest starts with, when KEY was assigned
+// earlier: its value and the length of the reference.
+func (s *dotenvScanner) variable(rest string) (string, int, bool) {
+	name, ok := strings.CutPrefix(rest, "${")
+	if !ok {
+		return "", 0, false
+	}
+	end := 0
+	for end < len(name) && isDotenvKeyByte(name[end]) {
+		end++
+	}
+	if end == 0 || end == len(name) || name[end] != '}' {
+		return "", 0, false
+	}
+	value, ok := s.vars[name[:end]]
+	return value, end + 3, ok
+}
+
+func dotenvEscape(c byte) (byte, bool) {
 	switch c {
+	case '"', '\\':
+		return c, true
 	case 'n':
 		return '\n', true
 	case 'r':
