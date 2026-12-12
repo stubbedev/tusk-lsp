@@ -770,6 +770,26 @@ func TestValidationExtensionsPossibleNames(t *testing.T) {
 	}
 }
 
+func TestValidationExtensionsTruncated(t *testing.T) {
+	e := NewValidationExtensions(latestGrammar)
+	before := e.currentVersion()
+	e.SetTruncated(true)
+	if !e.snapshot().incomplete || e.currentVersion() == before {
+		t.Error("a truncated walk leaves rules unknown")
+	}
+	at := e.currentVersion()
+	e.SetTruncated(true)
+	if e.currentVersion() != at {
+		t.Error("marking it again changes nothing")
+	}
+	e.SetTruncated(false)
+	if e.snapshot().incomplete {
+		t.Error("a full walk reads every file")
+	}
+	var none *ValidationExtensions
+	none.SetTruncated(true)
+}
+
 func TestValidationExtensionsWalkTraitsEnumsAndAnonymousClasses(t *testing.T) {
 	e := NewValidationExtensions(latestGrammar)
 	e.IndexFile("file:///app/Rules.php", `<?php

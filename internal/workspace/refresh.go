@@ -249,6 +249,7 @@ func (ws *Bootstrapped) refreshFile(path, uri string) (changed bool, castDepende
 		return true, nil, nil
 	}
 	if !ws.Index.HasFile(uri) && !ws.projectFiles.admitCreated(path) {
+		ws.ValidationExtensions.SetTruncated(true)
 		return false, nil, nil
 	}
 	return true, ws.IndexFile(uri, content), nil

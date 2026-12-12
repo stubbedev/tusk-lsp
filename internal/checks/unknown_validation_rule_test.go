@@ -60,8 +60,9 @@ class AppServiceProvider
 `
 
 type validationRuleCheck struct {
-	rule  *UnknownValidationRuleRule
-	index *symbols.Index
+	rule       *UnknownValidationRuleRule
+	index      *symbols.Index
+	extensions *frameworklaravel.ValidationExtensions
 	// src is the source of the file being checked, for a type resolver that
 	// reads the expression's text.
 	src *string
@@ -95,7 +96,7 @@ func newValidationRuleCheck(t testing.TB, providerExtra string, files map[string
 		}
 		return data
 	}
-	check := validationRuleCheck{index: idx, src: new(string)}
+	check := validationRuleCheck{index: idx, extensions: ext, src: new(string)}
 	check.rule = &UnknownValidationRuleRule{
 		Rules: frameworklaravel.NewValidationRules(idx, ext, read),
 		TypeResolver: func(file *parser.FileNode, e ast.Expr) string {
@@ -227,6 +228,13 @@ func TestUnknownValidationRuleStaysQuietWithoutEveryRule(t *testing.T) {
 		c := newValidationRuleCheck(t, "", validationRuleFixture)
 		c.index = symbols.NewIndex()
 		c.rule.Rules = frameworklaravel.NewValidationRules(c.index, frameworklaravel.NewValidationExtensions(c.index.GrammarOf), func(string) string { return "" })
+		if got := c.findings(t, body); got != "" {
+			t.Errorf("got %q", got)
+		}
+	})
+	t.Run("a workspace walk that stopped at maxIndexFiles", func(t *testing.T) {
+		c := newValidationRuleCheck(t, "", validationRuleFixture)
+		c.extensions.SetTruncated(true)
 		if got := c.findings(t, body); got != "" {
 			t.Errorf("got %q", got)
 		}

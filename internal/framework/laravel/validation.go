@@ -131,9 +131,9 @@ func (v *ValidationRules) All() []ValidationRule {
 }
 
 // Complete reports whether every rule the app can use is known: the
-// index is built, the framework's rules are in it, and no indexed file
-// registers rules under a name the server can't read. Only then is a name
-// missing from them no rule.
+// index is built, the framework's rules are in it, the workspace walk read
+// every file, and no indexed file registers rules under a name the server
+// can't read. Only then is a name missing from them no rule.
 func (v *ValidationRules) Complete() bool {
 	c := v.current()
 	return v.index.Ready() && c.builtin && !c.incomplete

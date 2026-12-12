@@ -223,6 +223,7 @@ func (ws *Bootstrapped) IndexWorkspace() IndexedFiles {
 			ws.ValidationExtensions.IndexFile(symbols.PathToURI(path), content)
 		}
 	})
+	ws.ValidationExtensions.SetTruncated(!complete)
 	if !complete {
 		ws.logf("%s", MaxIndexFilesWarning(current.config.MaxIndexFiles))
 	}

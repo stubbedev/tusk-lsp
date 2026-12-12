@@ -31,6 +31,7 @@ type ValidationExtensions struct {
 	mu        sync.Mutex
 	files     map[string]fileExtensions
 	unread    int
+	truncated bool
 	version   uint64
 }
 
@@ -60,7 +61,8 @@ type extensionSnapshot struct {
 	rules    []Registration
 	possible []string
 	// incomplete says some rules can't be known: a file registers rules
-	// the server can't name.
+	// the server can't name, or the workspace walk stopped before reading
+	// every file.
 	incomplete bool
 }
 
@@ -100,6 +102,20 @@ func (e *ValidationExtensions) IndexFile(uri, source string) {
 	e.version++
 }
 
+// SetTruncated records whether the workspace walk stopped at its file
+// limit, leaving files whose registrations were never read.
+func (e *ValidationExtensions) SetTruncated(truncated bool) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.truncated != truncated {
+		e.truncated = truncated
+		e.version++
+	}
+}
+
 func (e *ValidationExtensions) currentVersion() uint64 {
 	if e == nil {
 		return 0
@@ -115,7 +131,7 @@ func (e *ValidationExtensions) snapshot() extensionSnapshot {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	s := extensionSnapshot{version: e.version, incomplete: e.unread > 0}
+	s := extensionSnapshot{version: e.version, incomplete: e.unread > 0 || e.truncated}
 	for _, f := range e.files {
 		s.rules = append(s.rules, f.rules...)
 		s.possible = append(s.possible, f.possible...)
