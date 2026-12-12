@@ -344,8 +344,12 @@ func readVendorFile(path string, grammarOf func(uri string) phpparser.GrammarRan
 	return r, tree, true
 }
 
-func mayRegisterNames(src string, version token.Version) bool {
-	tokens := significantTokens(lexer.Lex(src, version))
+func mayRegisterNames(buf []lexer.Token, src string, version token.Version) (bool, []lexer.Token) {
+	tokens := significantTokens(lexer.AppendLex(buf[:0], src, version))
+	return registersNames(tokens, src), tokens[:0]
+}
+
+func registersNames(tokens []lexer.Token, src string) bool {
 	gateAliased := false
 	for i := 0; i+1 < len(tokens); i++ {
 		if tokens[i+1].Kind == token.As && isGateName(tokens[i], src) {

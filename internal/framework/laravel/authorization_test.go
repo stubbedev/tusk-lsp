@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Tusk-PHP/lsp/internal/composer"
+	"github.com/Tusk-PHP/lsp/internal/php/lexer"
 	phpparser "github.com/Tusk-PHP/lsp/internal/php/parser"
 	"github.com/Tusk-PHP/lsp/internal/php/token"
 	"github.com/Tusk-PHP/lsp/internal/symbols"
@@ -337,7 +338,7 @@ func TestMayRegisterNamesNeedsARegistrationCall(t *testing.T) {
 		{"<?php\n// Gate::define('a')\n$s = 'Gate::define(';", false},
 	}
 	for _, tt := range tests {
-		if got := mayRegisterNames(tt.src, token.Latest); got != tt.want {
+		if got, _ := mayRegisterNames(nil, tt.src, token.Latest); got != tt.want {
 			t.Errorf("mayRegisterNames(%q) = %v, want %v", tt.src, got, tt.want)
 		}
 	}
@@ -353,8 +354,9 @@ func BenchmarkReadOutsideFile(b *testing.B) {
 		b.Run(rel, func(b *testing.B) {
 			b.SetBytes(int64(len(src)))
 			b.ReportAllocs()
+			var buf []lexer.Token
 			for b.Loop() {
-				mayRegisterNames(src, token.Latest)
+				_, buf = mayRegisterNames(buf, src, token.Latest)
 			}
 		})
 	}

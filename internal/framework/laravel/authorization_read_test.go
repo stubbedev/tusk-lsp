@@ -48,7 +48,7 @@ func TestReadFrameworkAuthWithoutLaravel(t *testing.T) {
 }
 
 func TestMayRegisterNamesNeedsTheGateName(t *testing.T) {
-	if mayRegisterNames("<?php\n$x as $y;\n$gate::define('a');", token.Latest) {
+	if registers, _ := mayRegisterNames(nil, "<?php\n$x as $y;\n$gate::define('a');", token.Latest); registers {
 		t.Error("define on a variable class isn't a Gate registration")
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Tusk-PHP/lsp/internal/composer"
 	"github.com/Tusk-PHP/lsp/internal/parser"
+	"github.com/Tusk-PHP/lsp/internal/php/lexer"
 	phpparser "github.com/Tusk-PHP/lsp/internal/php/parser"
 	"github.com/Tusk-PHP/lsp/internal/symbols"
 	"github.com/Tusk-PHP/lsp/internal/textpos"
@@ -99,9 +100,10 @@ func NewAuthorization(rootPath string, index *symbols.Index, grammarOf func(uri 
 // the project's PHP files, given by path, from disk.
 func (a *Authorization) ScanWorkspace(autoload []composer.AutoloadEntry, projectFiles []string) {
 	a.ComposerChanged(autoload)
+	var tokens []lexer.Token
 	for _, path := range projectFiles {
 		if data, err := os.ReadFile(path); err == nil {
-			a.IndexFile(symbols.PathToURI(path), string(data))
+			tokens = a.indexFile(symbols.PathToURI(path), string(data), tokens)
 		}
 	}
 }
@@ -121,29 +123,40 @@ func (a *Authorization) ComposerChanged(autoload []composer.AutoloadEntry) {
 // IndexFile reads what a project file registers, and forgets it when
 // source is empty. Vendor files and Blade views register nothing.
 func (a *Authorization) IndexFile(uri, source string) {
+	a.indexFile(uri, source, nil)
+}
+
+func (a *Authorization) indexFile(uri, source string, tokens []lexer.Token) []lexer.Token {
 	if a == nil {
-		return
+		return tokens
 	}
 	rel, ok := a.projectPath(uri)
 	if !ok {
-		return
+		return tokens
 	}
 	var file authFile
 	grammars := a.grammarOf(uri)
-	if source != "" && (alwaysReads(rel) || mayRegisterNames(source, grammars.Newest())) {
-		file = readAuthFile(uri, source, grammars)
+	if source != "" {
+		registers := alwaysReads(rel)
+		if !registers {
+			registers, tokens = mayRegisterNames(tokens, source, grammars.Newest())
+		}
+		if registers {
+			file = readAuthFile(uri, source, grammars)
+		}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if file.empty() {
 		if _, had := a.files[uri]; !had {
-			return
+			return tokens
 		}
 		delete(a.files, uri)
 	} else {
 		a.files[uri] = file
 	}
 	a.changedLocked()
+	return tokens
 }
 
 func (a *Authorization) changedLocked() {
