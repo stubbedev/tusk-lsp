@@ -61,6 +61,25 @@ func TestEnvKeysReadTheDotenvFilesLaravelLoads(t *testing.T) {
 	}
 }
 
+func TestEnvKeysSkipSwapAndBackupCopies(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{".env": "APP_NAME=Shop\n"}
+	for _, name := range []string{".env.swp", ".env.swo", ".env.bak", ".env.backup", ".env.old", ".env.orig", ".env.save", ".env.tmp", ".env~", ".env.production.bak"} {
+		files[name] = "FROM_A_COPY=1\n"
+	}
+	writeEnvFiles(t, root, files)
+	keys := NewEnvKeys(root)
+	if want := []string{"APP_NAME"}; !slices.Equal(keys.Names(), want) {
+		t.Errorf("Names() = %v, want %v", keys.Names(), want)
+	}
+
+	writeEnvFiles(t, root, map[string]string{".env": "APP_NAME=Shop\nAPP_ENV=local\n"})
+	keys.FilesChanged([]string{filepath.Join(root, ".env.swp")})
+	if want := []string{"APP_NAME"}; !slices.Equal(keys.Names(), want) {
+		t.Errorf("a change to a swap file keeps the keys: %v, want %v", keys.Names(), want)
+	}
+}
+
 func TestEnvKeysAKeySetTwiceGoesToTheAssignmentThatWins(t *testing.T) {
 	root := t.TempDir()
 	writeEnvFiles(t, root, map[string]string{".env": "APP_ENV=local\nAPP_ENV=production\n"})

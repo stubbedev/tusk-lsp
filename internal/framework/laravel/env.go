@@ -56,15 +56,22 @@ func NewEnvKeys(rootPath string) *EnvKeys {
 	return e
 }
 
-// IsEnvFile reports whether name is a dotenv file Laravel or a developer
-// reads keys from: .env, .env.example or .env.<environment>, but not the
-// encrypted copies `php artisan env:encrypt` writes.
-func IsEnvFile(name string) bool {
+// notEnvSuffixes end the names of files beside .env that hold no keys
+// Laravel reads: the encrypted copies `php artisan env:encrypt` writes, and
+// editors' swap and backup copies.
+var notEnvSuffixes = []string{".encrypted", ".swp", ".swo", ".swx", ".bak", ".backup", ".old", ".orig", ".save", ".tmp", "~"}
+
+// isEnvFile reports whether name is a dotenv file Laravel or a developer
+// reads keys from: .env, .env.example or .env.<environment>.
+func isEnvFile(name string) bool {
 	if name == envFile {
 		return true
 	}
 	rest, ok := strings.CutPrefix(name, envFile+".")
-	return ok && rest != "" && !strings.HasSuffix(rest, ".encrypted")
+	if !ok || rest == "" {
+		return false
+	}
+	return !slices.ContainsFunc(notEnvSuffixes, func(suffix string) bool { return strings.HasSuffix(name, suffix) })
 }
 
 // FilesChanged forgets the keys read when one of paths, created, changed or
@@ -76,7 +83,7 @@ func (e *EnvKeys) FilesChanged(paths []string) {
 	root := filepath.Clean(e.rootPath)
 	for _, path := range paths {
 		path = filepath.Clean(path)
-		if within(root, path) || filepath.Dir(path) == root && IsEnvFile(filepath.Base(path)) {
+		if within(root, path) || filepath.Dir(path) == root && isEnvFile(filepath.Base(path)) {
 			e.invalidate()
 			return
 		}
@@ -148,7 +155,7 @@ func (e *EnvKeys) read() envKeys {
 	}
 	var files []string
 	for _, entry := range dir {
-		if !entry.IsDir() && IsEnvFile(entry.Name()) {
+		if !entry.IsDir() && isEnvFile(entry.Name()) {
 			files = append(files, entry.Name())
 		}
 	}
