@@ -193,7 +193,9 @@ func (s *extensionScan) walk(root ast.Node, scope validatorScope) {
 			s.classMembers(n.Members)
 			return false
 		case *ast.FunctionDecl:
-			s.function(n.Params, n.Body, validatorScope{})
+			if n.Body != nil {
+				s.walk(n.Body, s.withParams(n.Params, validatorScope{}))
+			}
 			return false
 		case *ast.Closure:
 			inner := validatorScope{props: scope.props}
@@ -202,10 +204,14 @@ func (s *extensionScan) walk(root ast.Node, scope validatorScope) {
 					inner = inner.withVar(u.Var.Text(s.src))
 				}
 			}
-			s.function(n.Params, n.Body, inner)
+			if n.Body != nil {
+				s.walk(n.Body, s.withParams(n.Params, inner))
+			}
 			return false
 		case *ast.ArrowFunction:
-			s.function(n.Params, n.Body, validatorScope{vars: maps.Clone(scope.vars), props: scope.props})
+			if n.Body != nil {
+				s.walk(n.Body, s.withParams(n.Params, validatorScope{vars: maps.Clone(scope.vars), props: scope.props}))
+			}
 			return false
 		case *ast.Assign:
 			if v, ok := n.Target.(*ast.Variable); ok && n.Op == token.Equals && s.isValidator(n.Value, scope) {
@@ -252,14 +258,18 @@ func (s *extensionScan) classMembers(members []ast.Member) {
 	scope := validatorScope{props: props}
 	for _, m := range members {
 		if method, ok := m.(*ast.Method); ok {
-			s.function(method.Params, method.Body, scope)
+			if method.Body != nil {
+				s.walk(method.Body, s.withParams(method.Params, scope))
+			}
 			continue
 		}
 		s.walk(m, scope)
 	}
 }
 
-func (s *extensionScan) function(params []*ast.Param, body ast.Node, scope validatorScope) {
+// withParams is scope inside a function whose parameters are params, with
+// its own variables.
+func (s *extensionScan) withParams(params []*ast.Param, scope validatorScope) validatorScope {
 	if scope.vars == nil {
 		scope.vars = map[string]bool{}
 	}
@@ -268,9 +278,7 @@ func (s *extensionScan) function(params []*ast.Param, body ast.Node, scope valid
 			scope.vars[p.Var.Text(s.src)] = true
 		}
 	}
-	if body != nil {
-		s.walk(body, scope)
-	}
+	return scope
 }
 
 func (s *extensionScan) isFactoryType(t ast.Type) bool {

@@ -803,6 +803,14 @@ trait RegistersRules
         $this->rules->extend('from_trait', fn () => true);
     }
 }
+abstract class AbstractRegistrar
+{
+    abstract public function register(Factory $f): void;
+}
+interface Registers
+{
+    public function register(Factory $f): void;
+}
 enum Registrar
 {
     public function register(Factory $f): void
