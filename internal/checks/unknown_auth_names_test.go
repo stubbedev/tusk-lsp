@@ -324,6 +324,33 @@ Gate::raw('nope-raw');
 	}
 }
 
+func TestUnknownAbilitiesReadTheModelsUsePolicy(t *testing.T) {
+	src := authCheckUses + `
+use App\Models\Article;
+function f(User $user, Article $article) {
+    $user->can('publish', $article);
+    Gate::allows('publish', Article::class);
+    $user->can('unpublish', $article);
+}
+`
+	fx := authFixture{files: map[string]string{
+		"app/Models/Article.php": `<?php
+namespace App\Models;
+
+use App\Authorization\Rules;
+use Illuminate\Database\Eloquent\Attributes\UsePolicy;
+
+#[UsePolicy(Rules::class)]
+class Article {}
+`,
+		"app/Authorization/Rules.php": "<?php\nnamespace App\\Authorization;\nclass Rules {\n    public function publish($user, $article) {}\n}\n",
+	}}
+	got := findingTexts(src, checkAuthNames(t, fx, src))
+	if want := []string{"unknown-ability unpublish"}; !slices.Equal(got, want) {
+		t.Errorf("a model's #[UsePolicy] policy answers its abilities: %v, want %v", got, want)
+	}
+}
+
 func TestUnknownAuthNamesWithAKernelInsteadOfDefaults(t *testing.T) {
 	src := authCheckUses + "Route::get('/', fn () => 1)->middleware(['admin', 'auth', 'web']);\n"
 	fx := authFixture{
