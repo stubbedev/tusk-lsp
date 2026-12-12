@@ -111,10 +111,11 @@ type ValidationRules struct {
 }
 
 type validationCatalog struct {
-	rules   []ValidationRule
-	byKey   map[string]int
-	builtin bool
-	unread  bool
+	rules      []ValidationRule
+	byKey      map[string]int
+	possible   map[string]bool
+	builtin    bool
+	incomplete bool
 }
 
 // NewValidationRules returns the validation rules of the app whose index
@@ -135,7 +136,17 @@ func (v *ValidationRules) All() []ValidationRule {
 // missing from them no rule.
 func (v *ValidationRules) Complete() bool {
 	c := v.current()
-	return v.index.Ready() && c.builtin && !c.unread
+	return v.index.Ready() && c.builtin && !c.incomplete
+}
+
+// MayBeRule reports whether a name in a rule string may be a rule: one
+// Lookup finds, or a name a file passes to ->extend() on a receiver the
+// server can't tell is the validator.
+func (v *ValidationRules) MayBeRule(name string) bool {
+	c := v.current()
+	key := ValidationRuleKey(name)
+	_, known := c.byKey[key]
+	return known || c.possible[key]
 }
 
 // Lookup returns the rule a name in a rule string stands for, including
@@ -160,11 +171,15 @@ func (v *ValidationRules) current() *validationCatalog {
 		return c
 	}
 	v.mu.Unlock()
-	version, custom, unread := v.extensions.snapshot()
-	c := v.build(trait, ruleParser, custom)
-	c.unread = unread
+	ext := v.extensions.snapshot()
+	c := v.build(trait, ruleParser, ext.rules)
+	c.incomplete = ext.incomplete
+	c.possible = make(map[string]bool, len(ext.possible))
+	for _, name := range ext.possible {
+		c.possible[ValidationRuleKey(name)] = true
+	}
 	v.mu.Lock()
-	v.trait, v.parser, v.extVersion, v.catalog = trait, ruleParser, version, c
+	v.trait, v.parser, v.extVersion, v.catalog = trait, ruleParser, ext.version, c
 	v.mu.Unlock()
 	return c
 }

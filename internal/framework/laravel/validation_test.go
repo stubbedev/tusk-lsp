@@ -103,7 +103,7 @@ func TestSnake(t *testing.T) {
 }
 
 func extensionNames(e *ValidationExtensions) string {
-	_, regs, _ := e.snapshot()
+	regs := e.snapshot().rules
 	names := make([]string, 0, len(regs))
 	for _, r := range regs {
 		names = append(names, r.Name)
@@ -117,7 +117,7 @@ func TestValidationExtensions(t *testing.T) {
 	if got := extensionNames(e); got != "Postcode greater_than_field iban phone_number" {
 		t.Errorf("validation rules: %q", got)
 	}
-	_, regs, _ := e.snapshot()
+	regs := e.snapshot().rules
 	for _, reg := range regs {
 		if reg.Name == "phone_number" && (reg.Line != 11 || reg.URI != "file:///app/Providers/AppServiceProvider.php") {
 			t.Errorf("phone_number registered at %+v", reg)
@@ -174,7 +174,7 @@ config('validator')->extend('not_app', fn () => true);
 	if got := extensionNames(e); got != "Postcode from_app greater_than_field grouped iban phone_number qualified" {
 		t.Errorf("app('validator'), a grouped use and a name qualified through a use register: %q", got)
 	}
-	_, regs, _ = e.snapshot()
+	regs = e.snapshot().rules
 	var more []string
 	for _, reg := range regs {
 		if reg.URI == "file:///app/More.php" {
@@ -191,7 +191,7 @@ config('validator')->extend('not_app', fn () => true);
 
 	var none *ValidationExtensions
 	none.IndexFile("file:///x.php", validationProvider)
-	if v, regs, unread := none.snapshot(); v != 0 || regs != nil || unread || none.currentVersion() != 0 {
+	if snap := none.snapshot(); snap.version != 0 || snap.rules != nil || snap.possible != nil || snap.incomplete || none.currentVersion() != 0 {
 		t.Error("a nil set has nothing")
 	}
 }
@@ -592,13 +592,16 @@ func TestKeyedTellsARulesArrayFromAFieldsRules(t *testing.T) {
 
 func TestValidationExtensionsUnread(t *testing.T) {
 	e := NewValidationExtensions(latestGrammar)
-	unread := func() bool { _, _, u := e.snapshot(); return u }
+	unread := func() bool { return e.snapshot().incomplete }
 	for name, src := range map[string]string{
 		"computed name":       "<?php\nIlluminate\\Support\\Facades\\Validator::extend($name, fn () => true);\n",
 		"custom validator":    "<?php\nIlluminate\\Support\\Facades\\Validator::resolver(fn () => null);\n",
 		"resolving callback":  "<?php\n$app->resolving('validator', fn ($v) => $v->extend('x', fn () => true));\n",
 		"after resolving":     "<?php\nuse Illuminate\\Contracts\\Validation\\Factory;\n$this->app->afterResolving(Factory::class, fn ($v) => null);\n",
 		"validator->resolver": "<?php\napp('validator')->resolver(fn () => null);\n",
+		"container extend":    "<?php\n$this->app->extend('validator', fn ($v) => $v);\n",
+		"extend of Factory":   "<?php\nuse Illuminate\\Contracts\\Validation\\Factory;\napp()->extend(Factory::class, fn ($v) => $v);\n",
+		"App::extend":         "<?php\nApp::extend('validator', fn ($v) => $v);\n",
 	} {
 		e.IndexFile("file:///x.php", src)
 		if !unread() {
@@ -613,7 +616,7 @@ func TestValidationExtensionsUnread(t *testing.T) {
 	if unread() {
 		t.Error("other services' callbacks register no rules")
 	}
-	if _, rules, _ := e.snapshot(); len(rules) != 0 {
+	if rules := e.snapshot().rules; len(rules) != 0 {
 		t.Errorf("an extend() on a class held in a variable isn't the Validator's: %+v", rules)
 	}
 }
@@ -682,5 +685,120 @@ trait ValidatesAttributes
 	empty := NewValidationRules(idx, NewValidationExtensions(idx.GrammarOf), func(string) string { return "" })
 	if r, ok := empty.Lookup("int"); ok {
 		t.Errorf("a rule parser whose source can't be read expands nothing: %+v", r)
+	}
+}
+
+func TestValidationExtensionsFindTheValidatorReceivers(t *testing.T) {
+	e := NewValidationExtensions(latestGrammar)
+	e.IndexFile("file:///app/Providers/RulesProvider.php", `<?php
+namespace App\Providers;
+
+use Illuminate\Contracts\Validation\Factory;
+use Illuminate\Validation\Factory as ValidationFactory;
+
+class RulesProvider
+{
+    private Factory $validator;
+
+    public function __construct(private ?ValidationFactory $factory, Factory $notAProperty) {}
+
+    public function boot(Factory $rules): void
+    {
+        $this->app->make('validator')->extend('made', fn () => true);
+        app()->makeWith(Factory::class, [])->extend('made_with', fn () => true);
+        \App::make('validator')->extend('facade_made', fn () => true);
+        resolve('validator')->extend('resolved', fn () => true);
+        resolve(Factory::class)->extend('resolved_factory', fn () => true);
+        validator()->extend('helper', fn () => true);
+        app(ValidationFactory::class)->extend('app_factory', fn () => true);
+        $this->app[Factory::class]->extend('offset_factory', fn () => true);
+        $rules->extend('parameter', fn () => true);
+        $this->validator->extend('property', fn () => true);
+        $this->factory->extend('promoted', fn () => true);
+        $local = app('validator');
+        $local->extend('local', fn () => true);
+        $later = function () use ($rules) {
+            $rules->extend('closure_use', fn () => true);
+        };
+        $arrow = fn () => $rules->extend('arrow', fn () => true);
+    }
+
+    public function register(): void
+    {
+        $rules->extend('other_method', fn () => true);
+        $this->notAProperty->extend('not_promoted', fn () => true);
+    }
+}
+
+function helper(Factory $f): void
+{
+    $f->extend('function_parameter', fn () => true);
+}
+`)
+	want := "app_factory arrow closure_use facade_made function_parameter helper local made made_with offset_factory parameter promoted property resolved resolved_factory"
+	if got := extensionNames(e); got != want {
+		t.Errorf("rules:\n got %q\nwant %q", got, want)
+	}
+	snap := e.snapshot()
+	if got := strings.Join(snap.possible, " "); got != "not_promoted other_method" {
+		t.Errorf("extend() on receivers the scan can't place: %q", got)
+	}
+	if snap.incomplete {
+		t.Error("every registration here is named")
+	}
+}
+
+func TestValidationExtensionsPossibleNames(t *testing.T) {
+	e := NewValidationExtensions(latestGrammar)
+	e.IndexFile("file:///a.php", "<?php\n$this->manager->extend('mongo', fn () => null);\n$this->manager->extend($driver, fn () => null);\nCache::extend('redis_cluster', fn () => null);\n")
+	e.IndexFile("file:///b.php", "<?php\n$other->extend('mongo', fn () => null);\n$other->extend('iban', fn () => null);\n")
+	before := e.currentVersion()
+	snap := e.snapshot()
+	if got := strings.Join(snap.possible, " "); got != "iban mongo" {
+		t.Errorf("possible names, sorted and unique, without static calls on other classes: %q", got)
+	}
+	if len(snap.rules) != 0 || snap.incomplete {
+		t.Errorf("possible names are no rules and leave the set complete: %+v", snap)
+	}
+	e.IndexFile("file:///b.php", "<?php\n$other->extend('mongo', fn () => null);\n$other->extend('iban', fn () => null);\n")
+	if e.currentVersion() != before {
+		t.Error("indexing a file again unchanged keeps the version")
+	}
+	e.IndexFile("file:///b.php", "")
+	if got := strings.Join(e.snapshot().possible, " "); got != "mongo" {
+		t.Errorf("a removed file's possible names go with it: %q", got)
+	}
+}
+
+func TestValidationExtensionsWalkTraitsEnumsAndAnonymousClasses(t *testing.T) {
+	e := NewValidationExtensions(latestGrammar)
+	e.IndexFile("file:///app/Rules.php", `<?php
+namespace App;
+use Illuminate\Contracts\Validation\Factory;
+trait RegistersRules
+{
+    protected Factory $rules;
+    public function registerRules(): void
+    {
+        $this->rules->extend('from_trait', fn () => true);
+    }
+}
+enum Registrar
+{
+    public function register(Factory $f): void
+    {
+        $f->extend('from_enum', fn () => true);
+    }
+}
+$made = new class(validator()->extend('in_class_args', fn () => true)) {};
+$make()->extend('called_closure', fn () => true);
+$this->app->get('validator')->extend('got', fn () => true);
+$this->manager->extend();
+`)
+	if got := extensionNames(e); got != "from_enum from_trait in_class_args" {
+		t.Errorf("rules: %q", got)
+	}
+	if got := strings.Join(e.snapshot().possible, " "); got != "called_closure got" {
+		t.Errorf("possible: %q", got)
 	}
 }

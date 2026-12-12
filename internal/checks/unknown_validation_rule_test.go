@@ -163,12 +163,53 @@ func TestUnknownValidationRuleTrustsRulesRegisteredAnywhere(t *testing.T) {
 	}
 }
 
+func TestUnknownValidationRuleTrustsEveryValidatorReceiver(t *testing.T) {
+	const body = `$request->validate(['s' => 'isbn|requierd']);`
+	const want = "requierd: Unknown validation rule `requierd`"
+	for name, extra := range map[string]string{
+		"container make":   `$this->app->make('validator')->extend('isbn', fn () => true);`,
+		"resolve()":        `resolve('validator')->extend('isbn', fn () => true);`,
+		"validator()":      `validator()->extend('isbn', fn () => true);`,
+		"app(Factory)":     `app(\Illuminate\Contracts\Validation\Factory::class)->extend('isbn', fn () => true);`,
+		"unknown receiver": `$this->rules->extend('isbn', fn () => true);`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := newValidationRuleCheck(t, extra, validationRuleFixture).findings(t, body); got != want {
+				t.Errorf("got  %q\nwant %q", got, want)
+			}
+		})
+	}
+	t.Run("typed as the validation Factory", func(t *testing.T) {
+		files := map[string]string{"app/Rules.php": `<?php
+namespace App;
+use Illuminate\Contracts\Validation\Factory;
+class Rules
+{
+    public function __construct(private Factory $validator) {}
+    public function boot(Factory $factory): void
+    {
+        $factory->extend('isbn', fn () => true);
+        $this->validator->extend('slug', fn () => true);
+    }
+}
+`}
+		for rel, src := range validationRuleFixture {
+			files[rel] = src
+		}
+		c := newValidationRuleCheck(t, "", files)
+		if got := c.findings(t, `$request->validate(['s' => 'isbn|slug|requierd']);`); got != want {
+			t.Errorf("got  %q\nwant %q", got, want)
+		}
+	})
+}
+
 func TestUnknownValidationRuleStaysQuietWithoutEveryRule(t *testing.T) {
 	const body = `$request->validate(['email' => 'requierd']);`
 	for name, extra := range map[string]string{
 		"a rule under a variable name": `Validator::extend($name, fn () => true);`,
 		"a custom validator":           `Validator::resolver(fn (...$args) => new CustomValidator(...$args));`,
 		"rules added on resolving":     `$this->app->afterResolving('validator', fn ($v) => $v->extend('x', fn () => true));`,
+		"the validator extended":       `$this->app->extend('validator', fn ($v) => $v);`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := newValidationRuleCheck(t, extra, validationRuleFixture).findings(t, body); got != "" {

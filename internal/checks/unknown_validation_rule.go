@@ -50,7 +50,7 @@ func (r *UnknownValidationRuleRule) Check(file *parser.FileNode, source string, 
 			if !plainRuleName(name) {
 				continue
 			}
-			if _, ok := r.Rules.Lookup(name); ok {
+			if r.Rules.MayBeRule(name) {
 				continue
 			}
 			startLine, startCol := syntax.lines.Position(seg.Start)

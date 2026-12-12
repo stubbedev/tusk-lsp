@@ -1,6 +1,7 @@
 package laravel
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -11,14 +12,20 @@ import (
 	"github.com/Tusk-PHP/lsp/internal/php/token"
 )
 
-const validatorFacade = `Illuminate\Support\Facades\Validator`
+const (
+	validatorFacade           = `Illuminate\Support\Facades\Validator`
+	validationFactory         = `Illuminate\Contracts\Validation\Factory`
+	validationFactoryConcrete = `Illuminate\Validation\Factory`
+)
 
 // ValidationExtensions are the custom validation rules each indexed file
 // registers with the validator: Validator::extend(), extendImplicit() and
-// extendDependent(), and ->extend() on $validator, app('validator') or
-// $this->app['validator']. Each file's are replaced when it is indexed
-// again and dropped when it is removed. A nil *ValidationExtensions has
-// none.
+// extendDependent(), and ->extend() on a receiver that is the validator:
+// $validator, the container's 'validator' or validation Factory service
+// (app(), resolve(), make(), ['validator']), validator(), or a parameter,
+// local or property typed as the validation Factory. Each file's are
+// replaced when it is indexed again and dropped when it is removed. A nil
+// *ValidationExtensions has none.
 type ValidationExtensions struct {
 	grammarOf func(uri string) phpparser.GrammarRange
 	mu        sync.Mutex
@@ -29,10 +36,32 @@ type ValidationExtensions struct {
 
 type fileExtensions struct {
 	rules []Registration
+	// possible are the names passed to ->extend() on a receiver the scan
+	// can't place: they may be rules, so they are never reported unknown,
+	// but they aren't offered either.
+	possible []string
 	// unread says the file registers rules the server can't name: extend()
 	// with a computed name, Validator::resolver(), or a callback run when
-	// the validator is resolved.
+	// the validator is resolved or extended in the container.
 	unread bool
+}
+
+func (f fileExtensions) empty() bool {
+	return len(f.rules) == 0 && len(f.possible) == 0 && !f.unread
+}
+
+func (f fileExtensions) equal(g fileExtensions) bool {
+	return f.unread == g.unread && slices.Equal(f.rules, g.rules) && slices.Equal(f.possible, g.possible)
+}
+
+// extensionSnapshot is every file's extensions at one version.
+type extensionSnapshot struct {
+	version  uint64
+	rules    []Registration
+	possible []string
+	// incomplete says some rules can't be known: a file registers rules
+	// the server can't name.
+	incomplete bool
 }
 
 // NewValidationExtensions returns an empty set of extensions, reading each
@@ -54,7 +83,7 @@ func (e *ValidationExtensions) IndexFile(uri, source string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	old, had := e.files[uri]
-	if had && old.unread == found.unread && slices.Equal(old.rules, found.rules) {
+	if had && old.equal(found) || !had && found.empty() {
 		return
 	}
 	if old.unread {
@@ -63,14 +92,12 @@ func (e *ValidationExtensions) IndexFile(uri, source string) {
 	if found.unread {
 		e.unread++
 	}
-	if len(found.rules) == 0 && !found.unread {
+	if found.empty() {
 		delete(e.files, uri)
 	} else {
 		e.files[uri] = found
 	}
-	if had || len(found.rules) > 0 || found.unread {
-		e.version++
-	}
+	e.version++
 }
 
 func (e *ValidationExtensions) currentVersion() uint64 {
@@ -82,16 +109,18 @@ func (e *ValidationExtensions) currentVersion() uint64 {
 	return e.version
 }
 
-func (e *ValidationExtensions) snapshot() (version uint64, rules []Registration, unread bool) {
+func (e *ValidationExtensions) snapshot() extensionSnapshot {
 	if e == nil {
-		return 0, nil, false
+		return extensionSnapshot{}
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	s := extensionSnapshot{version: e.version, incomplete: e.unread > 0}
 	for _, f := range e.files {
-		rules = append(rules, f.rules...)
+		s.rules = append(s.rules, f.rules...)
+		s.possible = append(s.possible, f.possible...)
 	}
-	slices.SortFunc(rules, func(a, b Registration) int {
+	slices.SortFunc(s.rules, func(a, b Registration) int {
 		if c := strings.Compare(a.URI, b.URI); c != 0 {
 			return c
 		}
@@ -100,81 +129,271 @@ func (e *ValidationExtensions) snapshot() (version uint64, rules []Registration,
 		}
 		return a.Col - b.Col
 	})
-	return e.version, rules, e.unread > 0
+	slices.Sort(s.possible)
+	s.possible = slices.Compact(s.possible)
+	return s
 }
 
 func validationExtensionsIn(uri, src string, grammars phpparser.GrammarRange) fileExtensions {
 	if !namesValidatorExtension(src, grammars.Newest()) {
 		return fileExtensions{}
 	}
-	file := grammars.Parse(src)
-	starts := lineStarts(src)
-	names := fileNames{uses: map[string]string{}}
-	var found fileExtensions
-	ast.Walk(file, func(n ast.Node) bool {
+	s := extensionScan{uri: uri, src: src, starts: lineStarts(src), names: fileNames{uses: map[string]string{}}}
+	s.walk(grammars.Parse(src), validatorScope{vars: map[string]bool{}})
+	return s.found
+}
+
+type extensionScan struct {
+	uri, src string
+	starts   []int
+	names    fileNames
+	found    fileExtensions
+}
+
+// validatorScope is what holds the validator where a call is: variables
+// (`$factory`) and properties of $this (`validator`) typed as the
+// validation Factory or assigned the validator.
+type validatorScope struct {
+	vars, props map[string]bool
+}
+
+func (s *extensionScan) walk(root ast.Node, scope validatorScope) {
+	ast.Walk(root, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.Namespace:
-			names.enter(src, n)
+			s.names.enter(s.src, n)
 		case *ast.Use:
-			names.use(src, n)
-		case *ast.StaticCall:
-			class, ok := n.Class.(*ast.ConstFetch)
-			if !ok {
-				return true
+			s.names.use(s.src, n)
+		case *ast.ClassDecl:
+			if n.Args != nil {
+				s.walk(n.Args, scope)
 			}
-			if fqn := names.resolve(class.Name.Text(src)); fqn != validatorFacade && fqn != "Validator" {
-				found.unread = found.unread || isResolvingCallback(src, names, memberName(src, n.Name), n.Args)
-				return true
-			}
-			switch name := memberName(src, n.Name); {
-			case isExtend(name):
-				found.add(uri, src, starts, n.Args)
-			case name == "resolver":
-				found.unread = true
-			}
-		case *ast.MethodCall:
-			switch name := memberName(src, n.Name); name {
-			case "extendImplicit", "extendDependent":
-				found.add(uri, src, starts, n.Args)
-			case "extend":
-				if isValidatorExpr(src, n.Object) {
-					found.add(uri, src, starts, n.Args)
+			s.classMembers(n.Members)
+			return false
+		case *ast.TraitDecl:
+			s.classMembers(n.Members)
+			return false
+		case *ast.EnumDecl:
+			s.classMembers(n.Members)
+			return false
+		case *ast.FunctionDecl:
+			s.function(n.Params, n.Body, validatorScope{})
+			return false
+		case *ast.Closure:
+			inner := validatorScope{props: scope.props}
+			for _, u := range n.Uses {
+				if scope.vars[u.Var.Text(s.src)] {
+					inner = inner.withVar(u.Var.Text(s.src))
 				}
-			case "resolver":
-				found.unread = found.unread || isValidatorExpr(src, n.Object)
-			default:
-				found.unread = found.unread || isResolvingCallback(src, names, name, n.Args)
 			}
+			s.function(n.Params, n.Body, inner)
+			return false
+		case *ast.ArrowFunction:
+			s.function(n.Params, n.Body, validatorScope{vars: maps.Clone(scope.vars), props: scope.props})
+			return false
+		case *ast.Assign:
+			if v, ok := n.Target.(*ast.Variable); ok && n.Op == token.Equals && s.isValidator(n.Value, scope) {
+				scope.vars[v.Text(s.src)] = true
+			}
+		case *ast.StaticCall:
+			s.staticCall(n)
+		case *ast.MethodCall:
+			s.methodCall(n, scope)
 		}
 		return true
 	})
-	return found
 }
 
-func isResolvingCallback(src string, names fileNames, method string, args *ast.ArgList) bool {
+func (s validatorScope) withVar(name string) validatorScope {
+	if s.vars == nil {
+		s.vars = map[string]bool{}
+	}
+	s.vars[name] = true
+	return s
+}
+
+func (s *extensionScan) classMembers(members []ast.Member) {
+	props := map[string]bool{}
+	for _, m := range members {
+		switch m := m.(type) {
+		case *ast.Property:
+			if s.isFactoryType(m.Type) {
+				for _, item := range m.Items {
+					props[strings.TrimPrefix(item.Var.Text(s.src), "$")] = true
+				}
+			}
+		case *ast.Method:
+			if !strings.EqualFold(m.Name.Text(s.src), "__construct") {
+				continue
+			}
+			for _, p := range m.Params {
+				if len(p.Modifiers) > 0 && p.Var != nil && s.isFactoryType(p.Type) {
+					props[strings.TrimPrefix(p.Var.Text(s.src), "$")] = true
+				}
+			}
+		}
+	}
+	scope := validatorScope{props: props}
+	for _, m := range members {
+		if method, ok := m.(*ast.Method); ok {
+			s.function(method.Params, method.Body, scope)
+			continue
+		}
+		s.walk(m, scope)
+	}
+}
+
+func (s *extensionScan) function(params []*ast.Param, body ast.Node, scope validatorScope) {
+	if scope.vars == nil {
+		scope.vars = map[string]bool{}
+	}
+	for _, p := range params {
+		if p.Var != nil && s.isFactoryType(p.Type) {
+			scope.vars[p.Var.Text(s.src)] = true
+		}
+	}
+	if body != nil {
+		s.walk(body, scope)
+	}
+}
+
+func (s *extensionScan) isFactoryType(t ast.Type) bool {
+	if nullable, ok := t.(*ast.NullableType); ok {
+		t = nullable.Inner
+	}
+	named, ok := t.(*ast.NamedType)
+	return ok && isValidationFactory(s.names.resolve(named.Name.Text(s.src)))
+}
+
+func isValidationFactory(fqn string) bool {
+	return fqn == validationFactory || fqn == validationFactoryConcrete
+}
+
+func (s *extensionScan) staticCall(n *ast.StaticCall) {
+	class, ok := n.Class.(*ast.ConstFetch)
+	if !ok {
+		return
+	}
+	name := memberName(s.src, n.Name)
+	if fqn := s.names.resolve(class.Name.Text(s.src)); fqn != validatorFacade && fqn != "Validator" {
+		s.found.unread = s.found.unread || s.wrapsValidator(name, n.Args)
+		return
+	}
+	switch {
+	case isExtend(name):
+		s.add(n.Args)
+	case name == "resolver":
+		s.found.unread = true
+	}
+}
+
+func (s *extensionScan) methodCall(n *ast.MethodCall, scope validatorScope) {
+	switch name := memberName(s.src, n.Name); name {
+	case "extendImplicit", "extendDependent":
+		s.add(n.Args)
+	case "extend":
+		switch {
+		case s.isValidator(n.Object, scope):
+			s.add(n.Args)
+		case s.wrapsValidator(name, n.Args):
+			s.found.unread = true
+		default:
+			s.addPossible(n.Args)
+		}
+	case "resolver":
+		s.found.unread = s.found.unread || s.isValidator(n.Object, scope)
+	default:
+		s.found.unread = s.found.unread || s.wrapsValidator(name, n.Args)
+	}
+}
+
+// wrapsValidator reports whether a container call registers a callback
+// that receives the validator: resolving(), afterResolving(),
+// callAfterResolving() or extend() of the 'validator' service or the
+// validation Factory.
+func (s *extensionScan) wrapsValidator(method string, args *ast.ArgList) bool {
 	switch method {
-	case "resolving", "afterResolving", "callAfterResolving":
+	case "resolving", "afterResolving", "callAfterResolving", "extend":
 	default:
 		return false
 	}
-	if len(args.Args) == 0 {
-		return false
-	}
-	switch target := args.Args[0].Value.(type) {
+	return len(args.Args) > 0 && s.isValidatorService(args.Args[0].Value)
+}
+
+// isValidatorService reports whether e names the validator in the
+// container: 'validator' or the validation Factory's class.
+func (s *extensionScan) isValidatorService(e ast.Expr) bool {
+	switch e := e.(type) {
 	case *ast.Literal:
-		key, ok := constantString(src, target)
+		key, ok := constantString(s.src, e)
 		return ok && key == "validator"
 	case *ast.ClassConstFetch:
-		class, ok := target.Class.(*ast.ConstFetch)
-		if !ok || !strings.EqualFold(memberName(src, target.Name), "class") {
-			return false
-		}
-		switch names.resolve(class.Name.Text(src)) {
-		case `Illuminate\Contracts\Validation\Factory`, `Illuminate\Validation\Factory`:
-			return true
-		}
+		class, ok := e.Class.(*ast.ConstFetch)
+		return ok && strings.EqualFold(memberName(s.src, e.Name), "class") && isValidationFactory(s.names.resolve(class.Name.Text(s.src)))
 	}
 	return false
+}
+
+func (s *extensionScan) isValidator(e ast.Expr, scope validatorScope) bool {
+	switch e := e.(type) {
+	case *ast.Variable:
+		name := e.Text(s.src)
+		return name == "$validator" || scope.vars[name]
+	case *ast.PropertyFetch:
+		this, ok := e.Object.(*ast.Variable)
+		return ok && this.Text(s.src) == "$this" && scope.props[memberName(s.src, e.Name)]
+	case *ast.ArrayDimFetch:
+		return s.isValidatorService(e.Dim)
+	case *ast.Call:
+		callee, ok := e.Callee.(*ast.ConstFetch)
+		if !ok {
+			return false
+		}
+		switch strings.ToLower(strings.TrimPrefix(callee.Name.Text(s.src), `\`)) {
+		case "app", "resolve":
+			return len(e.Args.Args) == 1 && s.isValidatorService(e.Args.Args[0].Value)
+		case "validator":
+			return len(e.Args.Args) == 0
+		}
+	case *ast.MethodCall:
+		return s.makesValidator(e.Name, e.Args)
+	case *ast.StaticCall:
+		return s.makesValidator(e.Name, e.Args)
+	}
+	return false
+}
+
+// makesValidator reports whether a call named name with args resolves the
+// validator from the container: make('validator') or
+// makeWith(Factory::class, …).
+func (s *extensionScan) makesValidator(name ast.Expr, args *ast.ArgList) bool {
+	switch memberName(s.src, name) {
+	case "make", "makeWith":
+		return len(args.Args) > 0 && s.isValidatorService(args.Args[0].Value)
+	}
+	return false
+}
+
+func (s *extensionScan) add(args *ast.ArgList) {
+	if len(args.Args) == 0 {
+		return
+	}
+	name, ok := constantString(s.src, args.Args[0].Value)
+	if !ok || name == "" {
+		s.found.unread = true
+		return
+	}
+	at := offsetPosition(s.starts, int(args.Args[0].Value.Bounds().Start))
+	s.found.rules = append(s.found.rules, Registration{Name: unescapePHP(name), URI: s.uri, Line: at.Line, Col: at.Character})
+}
+
+func (s *extensionScan) addPossible(args *ast.ArgList) {
+	if len(args.Args) == 0 {
+		return
+	}
+	if name, ok := constantString(s.src, args.Args[0].Value); ok && name != "" {
+		s.found.possible = append(s.found.possible, unescapePHP(name))
+	}
 }
 
 func namesValidatorExtension(src string, version token.Version) bool {
@@ -219,37 +438,6 @@ func memberName(src string, e ast.Expr) string {
 		return id.Text(src)
 	}
 	return ""
-}
-
-func isValidatorExpr(src string, e ast.Expr) bool {
-	switch e := e.(type) {
-	case *ast.Variable:
-		return e.Text(src) == "$validator"
-	case *ast.ArrayDimFetch:
-		key, ok := constantString(src, e.Dim)
-		return ok && key == "validator"
-	case *ast.Call:
-		callee, ok := e.Callee.(*ast.ConstFetch)
-		if !ok || strings.TrimPrefix(callee.Name.Text(src), `\`) != "app" || len(e.Args.Args) != 1 {
-			return false
-		}
-		key, ok := constantString(src, e.Args.Args[0].Value)
-		return ok && key == "validator"
-	}
-	return false
-}
-
-func (f *fileExtensions) add(uri, src string, starts []int, args *ast.ArgList) {
-	if len(args.Args) == 0 {
-		return
-	}
-	name, ok := constantString(src, args.Args[0].Value)
-	if !ok || name == "" {
-		f.unread = true
-		return
-	}
-	at := offsetPosition(starts, int(args.Args[0].Value.Bounds().Start))
-	f.rules = append(f.rules, Registration{Name: unescapePHP(name), URI: uri, Line: at.Line, Col: at.Character})
 }
 
 type fileNames struct {
