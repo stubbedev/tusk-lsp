@@ -20,9 +20,9 @@ const (
 type ValidationSyntax struct {
 	// ClassName returns the class a name written in the file stands for.
 	ClassName func(name string) string
-	// ExprClass returns the class of what the expression src[start:end]
-	// evaluates to, or "" when it can't tell.
-	ExprClass func(start, end uint32) string
+	// ExprClass returns the class of what the receiver e evaluates to, or
+	// "" when it can't tell.
+	ExprClass func(e ast.Expr) string
 	// IsSubtype reports whether child is parent or extends, implements or
 	// uses it.
 	IsSubtype func(child, parent string) bool
@@ -177,8 +177,7 @@ func (w *ruleWalk) methodRulesArg(call *ast.MethodCall) int {
 	if len(call.Args.Args) == 0 {
 		return -1
 	}
-	object := call.Object.Bounds()
-	class := w.syn.ExprClass(object.Start, object.End)
+	class := w.syn.ExprClass(call.Object)
 	switch {
 	case class == "":
 		return -1

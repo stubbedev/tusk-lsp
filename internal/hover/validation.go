@@ -16,8 +16,8 @@ func (p *Provider) hoverValidationRule(source string, pos protocol.Position, fil
 	if p.framework != "laravel" || p.validation == nil {
 		return nil
 	}
-	syn := frameworklaravel.ValidationSyntaxOf(p.index, p.engine.Resolver(), source, file)
-	slot, ok := frameworklaravel.ValidationRuleSlotAt(source, pos, syn)
+	syn := frameworklaravel.ValidationSyntaxOf(p.index, p.engine.Resolver(), file)
+	slot, ok := frameworklaravel.ValidationRuleSlotAt(source, file.Tree, pos, syn)
 	if !ok {
 		return nil
 	}

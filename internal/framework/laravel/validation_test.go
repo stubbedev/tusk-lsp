@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Tusk-PHP/lsp/internal/parser"
+	"github.com/Tusk-PHP/lsp/internal/php/ast"
 	"github.com/Tusk-PHP/lsp/internal/php/lexer"
 	phpparser "github.com/Tusk-PHP/lsp/internal/php/parser"
 	"github.com/Tusk-PHP/lsp/internal/php/token"
@@ -281,7 +282,7 @@ func (f ruleFixture) syntax(src string) ValidationSyntax {
 			}
 			return strings.TrimPrefix(name, `\`)
 		},
-		ExprClass: func(start, end uint32) string { return f.exprs[src[start:end]] },
+		ExprClass: func(e ast.Expr) string { b := e.Bounds(); return f.exprs[src[b.Start:b.End]] },
 		IsSubtype: func(child, parent string) bool {
 			if child == parent {
 				return true
@@ -513,7 +514,7 @@ func validationSyntaxOfController(t *testing.T) ValidationSyntax {
 	idx := symbols.NewIndex()
 	idx.IndexFile("file:///vendor/Request.php", "<?php\nnamespace Illuminate\\Http;\nclass Request {}\n")
 	idx.IndexFile("file:///app/StoreController.php", validationControllerSource)
-	return ValidationSyntaxOf(idx, resolve.NewResolver(idx), validationControllerSource, parser.ParseFile(validationControllerSource, token.Latest))
+	return ValidationSyntaxOf(idx, resolve.NewResolver(idx), parser.ParseFile(validationControllerSource, token.Latest))
 }
 
 func TestValidationSyntaxOfReadsTheFilesNamesAndTypes(t *testing.T) {
@@ -530,15 +531,16 @@ func TestValidationSyntaxOfReadsTheFilesNamesAndTypes(t *testing.T) {
 func TestValidationRuleSlotAt(t *testing.T) {
 	src := validationControllerSource
 	syn := validationSyntaxOfController(t)
+	tree := phpparser.Parse(src, token.Latest)
 	pos := func(needle string, offset int) textpos.Position {
 		i := strings.Index(src, needle) + offset
 		return textpos.Position{Line: strings.Count(src[:i], "\n"), Character: i - strings.LastIndex(src[:i], "\n") - 1}
 	}
-	slot, ok := ValidationRuleSlotAt(src, pos("required|", 3), syn)
+	slot, ok := ValidationRuleSlotAt(src, tree, pos("required|", 3), syn)
 	if !ok || slot.Name != "required" || slot.Typed != "req" || !slot.InName || slot.HasParameters || slot.TypedRange.End != pos("required|", 3) || slot.NameRange.Start != pos("required|", 0) {
 		t.Errorf("in the name: %+v %v", slot, ok)
 	}
-	slot, ok = ValidationRuleSlotAt(src, pos("max:5", 5), syn)
+	slot, ok = ValidationRuleSlotAt(src, tree, pos("max:5", 5), syn)
 	if !ok || slot.Name != "max" || slot.InName || !slot.HasParameters || slot.Typed != "" {
 		t.Errorf("in the parameters: %+v %v", slot, ok)
 	}
@@ -548,7 +550,7 @@ func TestValidationRuleSlotAt(t *testing.T) {
 		"a column past the end": {Line: strings.Count(src, "\n"), Character: 10},
 		"a negative line":       {Line: -1},
 	} {
-		if slot, ok := ValidationRuleSlotAt(src, at, syn); ok {
+		if slot, ok := ValidationRuleSlotAt(src, tree, at, syn); ok {
 			t.Errorf("%s: %+v", name, slot)
 		}
 	}

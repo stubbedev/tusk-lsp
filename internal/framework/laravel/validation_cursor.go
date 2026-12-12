@@ -6,7 +6,6 @@ import (
 	"github.com/Tusk-PHP/lsp/internal/parser"
 	"github.com/Tusk-PHP/lsp/internal/php/ast"
 	"github.com/Tusk-PHP/lsp/internal/php/lexer"
-	phpparser "github.com/Tusk-PHP/lsp/internal/php/parser"
 	"github.com/Tusk-PHP/lsp/internal/php/token"
 	"github.com/Tusk-PHP/lsp/internal/resolve"
 	"github.com/Tusk-PHP/lsp/internal/symbols"
@@ -29,21 +28,12 @@ type ValidationRuleSlot struct {
 	NameRange, TypedRange textpos.Range
 }
 
-// ValidationSyntaxOf answers ValidationSyntax for src from the index and
+// ValidationSyntaxOf answers ValidationSyntax for file from the index and
 // the resolver.
-func ValidationSyntaxOf(index *symbols.Index, r *resolve.Resolver, src string, file *parser.FileNode) ValidationSyntax {
+func ValidationSyntaxOf(index *symbols.Index, r *resolve.Resolver, file *parser.FileNode) ValidationSyntax {
 	return ValidationSyntax{
 		ClassName: func(name string) string { return r.ResolveClassName(name, file) },
-		ExprClass: func(start, end uint32) string {
-			if file == nil {
-				return ""
-			}
-			e := ast.ExprSpanning(file.Tree, ast.Span{Start: start, End: end})
-			if e == nil {
-				return ""
-			}
-			return r.NodeType(file, e).BaseFQN()
-		},
+		ExprClass: func(e ast.Expr) string { return r.ReceiverNodeType(file, e).BaseFQN() },
 		IsSubtype: index.IsSubtypeOf,
 	}
 }
@@ -70,8 +60,8 @@ func MayValidate(tokens []lexer.Token, src string) bool {
 }
 
 // ValidationRuleSlotAt returns the rule under the cursor when it is in a
-// validation rule string.
-func ValidationRuleSlotAt(src string, pos textpos.Position, syn ValidationSyntax) (ValidationRuleSlot, bool) {
+// validation rule string of tree, src's syntax tree.
+func ValidationRuleSlotAt(src string, tree *ast.File, pos textpos.Position, syn ValidationSyntax) (ValidationRuleSlot, bool) {
 	starts := lineStarts(src)
 	if pos.Line < 0 || pos.Line >= len(starts) {
 		return ValidationRuleSlot{}, false
@@ -80,7 +70,7 @@ func ValidationRuleSlotAt(src string, pos textpos.Position, syn ValidationSyntax
 	if offset > len(src) {
 		return ValidationRuleSlot{}, false
 	}
-	_, seg, ok := ValidationRuleAt(src, phpparser.Parse(src, token.Latest), syn, uint32(offset))
+	_, seg, ok := ValidationRuleAt(src, tree, syn, uint32(offset))
 	if !ok {
 		return ValidationRuleSlot{}, false
 	}
