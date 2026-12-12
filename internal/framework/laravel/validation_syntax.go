@@ -146,19 +146,27 @@ func (w *ruleWalk) formRequest(class *ast.ClassDecl) {
 		if !ok || method.Body == nil || !strings.EqualFold(method.Name.Text(w.src), "rules") || !w.keep(method.Span) {
 			continue
 		}
-		ast.Walk(method.Body, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.Closure, *ast.ArrowFunction, *ast.ClassDecl, *ast.FunctionDecl, *ast.New:
-				return false
-			case *ast.Return:
-				if rules, ok := n.Value.(*ast.Array); ok {
-					w.rules(rules)
-				}
-				return false
+		w.returned(method.Body, func(value ast.Expr) {
+			if rules, ok := value.(*ast.Array); ok {
+				w.rules(rules)
 			}
-			return w.keep(n.Bounds())
 		})
 	}
+}
+
+func (w *ruleWalk) returned(body ast.Node, visit func(ast.Expr)) {
+	ast.Walk(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.Closure, *ast.ArrowFunction, *ast.ClassDecl, *ast.FunctionDecl, *ast.New:
+			return false
+		case *ast.Return:
+			if n.Value != nil {
+				visit(n.Value)
+			}
+			return false
+		}
+		return w.keep(n.Bounds())
+	})
 }
 
 func (w *ruleWalk) methodRulesArg(call *ast.MethodCall) int {
