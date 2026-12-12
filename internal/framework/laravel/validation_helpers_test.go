@@ -1,6 +1,7 @@
 package laravel
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -394,5 +395,32 @@ func TestValidationHelpersReadEachFileInItsGrammar(t *testing.T) {
 	}
 	if _, ok := h.Form(idx, "Rules", "plain"); !ok {
 		t.Error("the next line is code")
+	}
+}
+
+func BenchmarkMayHoldRules(b *testing.B) {
+	idx := symbols.NewIndex()
+	idx.IndexFileWithSource("file:///app/Form.php", helperEdgeFixture, symbols.SourceProject)
+	h := NewValidationHelpers(idx.GrammarOf)
+	h.IndexFile("file:///app/Form.php", helperEdgeFixture)
+	rules := NewValidationRules(idx, NewValidationExtensions(idx.GrammarOf), h, func(string) string { return "" })
+	var body strings.Builder
+	body.WriteString("<?php\nnamespace App;\n\nclass Report\n{\n")
+	for i := range 50 {
+		body.WriteString("    public function line" + strconv.Itoa(i) + "(array $row): string\n    {\n        return $row['title'] . ' - ' . $row['author'];\n    }\n")
+	}
+	body.WriteString("}\n")
+	src := body.String()
+	tokens := lexer.LexSource(src, token.Latest)
+	for _, tc := range []struct{ name, class, method string }{
+		{"no helper", `App\Report`, "line3"},
+		{"helper", `App\Form`, "baggedRules"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				rules.MayHoldRules(tokens, src, tc.class, tc.method)
+			}
+		})
 	}
 }
