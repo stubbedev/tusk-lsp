@@ -514,7 +514,7 @@ func validationSyntaxOfController(t *testing.T) ValidationSyntax {
 	idx := symbols.NewIndex()
 	idx.IndexFile("file:///vendor/Request.php", "<?php\nnamespace Illuminate\\Http;\nclass Request {}\n")
 	idx.IndexFile("file:///app/StoreController.php", validationControllerSource)
-	rules := NewValidationRules(idx, NewValidationExtensions(idx.GrammarOf), NewValidationHelpers(), func(string) string { return "" })
+	rules := NewValidationRules(idx, NewValidationExtensions(idx.GrammarOf), NewValidationHelpers(idx.GrammarOf), func(string) string { return "" })
 	return rules.SyntaxOf(resolve.NewResolver(idx), parser.ParseFile(validationControllerSource, token.Latest))
 }
 

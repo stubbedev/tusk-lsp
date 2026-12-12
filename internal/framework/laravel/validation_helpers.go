@@ -6,7 +6,6 @@ import (
 
 	"github.com/Tusk-PHP/lsp/internal/php/ast"
 	phpparser "github.com/Tusk-PHP/lsp/internal/php/parser"
-	"github.com/Tusk-PHP/lsp/internal/php/token"
 	"github.com/Tusk-PHP/lsp/internal/symbols"
 )
 
@@ -29,9 +28,10 @@ const maxHelperDepth = 4
 // self, static and a named class are followed; each project file's are
 // replaced when it is indexed again. A nil *ValidationHelpers knows none.
 type ValidationHelpers struct {
-	mu     sync.Mutex
-	files  map[string]fileHelpers
-	byName map[string]map[string]bool
+	grammarOf func(uri string) phpparser.GrammarRange
+	mu        sync.Mutex
+	files     map[string]fileHelpers
+	byName    map[string]map[string]bool
 }
 
 type fileHelpers struct {
@@ -52,9 +52,10 @@ type helperEdge struct {
 	fromForm      RulesForm
 }
 
-// NewValidationHelpers returns an empty set of helpers.
-func NewValidationHelpers() *ValidationHelpers {
-	return &ValidationHelpers{files: map[string]fileHelpers{}, byName: map[string]map[string]bool{}}
+// NewValidationHelpers returns an empty set of helpers, reading each file
+// in the grammars grammarOf gives for it.
+func NewValidationHelpers(grammarOf func(uri string) phpparser.GrammarRange) *ValidationHelpers {
+	return &ValidationHelpers{grammarOf: grammarOf, files: map[string]fileHelpers{}, byName: map[string]map[string]bool{}}
 }
 
 // IndexFile reads a project file's rule helper calls; an empty source
@@ -63,7 +64,10 @@ func (h *ValidationHelpers) IndexFile(uri, source string) {
 	if h == nil {
 		return
 	}
-	found := helpersIn(source)
+	var found fileHelpers
+	if source != "" {
+		found = helpersIn(source, h.grammarOf(uri))
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if old, ok := h.files[uri]; ok {
@@ -157,12 +161,12 @@ func isRulesClass(index *symbols.Index, class string) bool {
 	return index.IsSubtypeOf(class, formRequest)
 }
 
-func helpersIn(src string) fileHelpers {
+func helpersIn(src string, grammars phpparser.GrammarRange) fileHelpers {
 	if !strings.Contains(src, "alidat") && !strings.Contains(src, "rules") {
 		return fileHelpers{}
 	}
 	s := helperScan{src: src, names: fileNames{uses: map[string]string{}}}
-	for _, stmt := range phpparser.Parse(src, token.Latest).Stmts {
+	for _, stmt := range grammars.Parse(src).Stmts {
 		s.statement(stmt)
 	}
 	return s.found

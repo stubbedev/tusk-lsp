@@ -77,7 +77,7 @@ func validationProviderWithHelpers(t testing.TB) (*Provider, *frameworklaravel.V
 	root := t.TempDir()
 	idx := symbols.NewIndex()
 	ext := frameworklaravel.NewValidationExtensions(idx.GrammarOf)
-	helpers := frameworklaravel.NewValidationHelpers()
+	helpers := frameworklaravel.NewValidationHelpers(idx.GrammarOf)
 	idx.RegisterBuiltins()
 	for rel, src := range validationStubs {
 		path := filepath.Join(root, filepath.FromSlash(rel))

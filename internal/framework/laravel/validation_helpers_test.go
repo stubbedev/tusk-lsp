@@ -58,7 +58,7 @@ func TestValidationHelpers(t *testing.T) {
 	idx.IndexFileWithSource("file:///vendor/FormRequest.php", "<?php\nnamespace Illuminate\\Foundation\\Http;\nclass FormRequest {}\n", symbols.SourceVendor)
 	idx.IndexFileWithSource("file:///app/NameRules.php", "<?php\nnamespace App\\Concerns;\ntrait NameRules { public function nameRules() { return ['string']; } }\n", symbols.SourceProject)
 	idx.IndexFileWithSource("file:///app/Importer.php", helperFixture, symbols.SourceProject)
-	h := NewValidationHelpers()
+	h := NewValidationHelpers(idx.GrammarOf)
 	h.IndexFile("file:///app/Importer.php", helperFixture)
 	for _, tc := range []struct {
 		class, method string
@@ -160,7 +160,7 @@ class Form
 func TestValidationHelpersFollowEveryCallForm(t *testing.T) {
 	idx := symbols.NewIndex()
 	idx.IndexFileWithSource("file:///app/Form.php", helperEdgeFixture, symbols.SourceProject)
-	h := NewValidationHelpers()
+	h := NewValidationHelpers(idx.GrammarOf)
 	h.IndexFile("file:///app/Form.php", "<?php\nclass Form { public function rules() { return ['a' => $this->stale()]; } }\n")
 	h.IndexFile("file:///app/Form.php", helperEdgeFixture)
 	h.IndexFile("file:///app/Plain.php", "<?php\necho 1;\n")
@@ -209,7 +209,7 @@ func TestRuleStringsInHelperMethodsAndMayHoldRules(t *testing.T) {
 	idx.IndexFileWithSource("file:///vendor/FormRequest.php", "<?php\nnamespace Illuminate\\Foundation\\Http;\nclass FormRequest {}\n", symbols.SourceVendor)
 	idx.IndexFileWithSource("file:///app/Form.php", helperEdgeFixture, symbols.SourceProject)
 	idx.IndexFileWithSource("file:///app/Importer.php", helperFixture, symbols.SourceProject)
-	h := NewValidationHelpers()
+	h := NewValidationHelpers(idx.GrammarOf)
 	h.IndexFile("file:///app/Form.php", helperEdgeFixture)
 	h.IndexFile("file:///app/Importer.php", helperFixture)
 	rules := NewValidationRules(idx, NewValidationExtensions(idx.GrammarOf), h, func(string) string { return "" })
@@ -261,5 +261,19 @@ func TestRuleStringsInHelperMethodsAndMayHoldRules(t *testing.T) {
 		if got := rules.MayHoldRules(tc.tokens, tc.src, tc.class, tc.method); got != tc.want {
 			t.Errorf("MayHoldRules(%s::%s) = %v, want %v", tc.class, tc.method, got, tc.want)
 		}
+	}
+}
+
+func TestValidationHelpersReadEachFileInItsGrammar(t *testing.T) {
+	src := "<?php\nclass Rules {\n    public function store(\\Illuminate\\Http\\Request $request) {\n        #[Foo] $request->validate(['a' => $this->commented()]);\n        $request->validate(['b' => $this->plain()]);\n    }\n}\n"
+	idx := symbols.NewIndex()
+	idx.IndexFileWithSource("file:///app/Rules.php", src, symbols.SourceProject)
+	h := NewValidationHelpers(func(string) phpparser.GrammarRange { return phpparser.OnlyGrammar(token.PHP74) })
+	h.IndexFile("file:///app/Rules.php", src)
+	if _, ok := h.Form(idx, "Rules", "commented"); ok {
+		t.Error("in PHP 7.4 `#[` starts a comment")
+	}
+	if _, ok := h.Form(idx, "Rules", "plain"); !ok {
+		t.Error("the next line is code")
 	}
 }

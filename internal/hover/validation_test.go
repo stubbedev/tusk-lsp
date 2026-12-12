@@ -42,7 +42,7 @@ class AppServiceProvider
 	}
 	idx := symbols.NewIndex()
 	ext := frameworklaravel.NewValidationExtensions(idx.GrammarOf)
-	helpers := frameworklaravel.NewValidationHelpers()
+	helpers := frameworklaravel.NewValidationHelpers(idx.GrammarOf)
 	for rel, src := range files {
 		path := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
