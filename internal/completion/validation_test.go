@@ -84,19 +84,8 @@ func validationProvider(t testing.TB) *Provider {
 		ext.IndexFile(symbols.PathToURI(path), src)
 	}
 	idx.MarkReady()
-	read := func(uri string) string {
-		path, err := symbols.URIToPath(uri)
-		if err != nil {
-			t.Fatalf("path of %s: %v", uri, err)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read %s: %v", uri, err)
-		}
-		return string(data)
-	}
 	p := NewProvider(idx, nil, "laravel")
-	p.SetValidationRules(frameworklaravel.NewValidationRules(idx, ext, read))
+	p.SetValidationRules(frameworklaravel.NewValidationRules(idx, ext, readURIText(t)))
 	return p
 }
 
@@ -268,18 +257,7 @@ func TestValidationRulesFromTheInstalledFramework(t *testing.T) {
 	}
 	idx := symbols.NewIndex()
 	idx.IndexFileWithSource(symbols.PathToURI(path), string(data), symbols.SourceVendor)
-	read := func(uri string) string {
-		path, err := symbols.URIToPath(uri)
-		if err != nil {
-			t.Fatalf("path of %s: %v", uri, err)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read %s: %v", uri, err)
-		}
-		return string(data)
-	}
-	rules := frameworklaravel.NewValidationRules(idx, frameworklaravel.NewValidationExtensions(idx.GrammarOf), read)
+	rules := frameworklaravel.NewValidationRules(idx, frameworklaravel.NewValidationExtensions(idx.GrammarOf), readURIText(t))
 	if n := len(rules.All()); n < 100 {
 		t.Errorf("%d built-in rules", n)
 	}
@@ -304,5 +282,15 @@ func TestValidationRulesFromTheInstalledFramework(t *testing.T) {
 		if r.TakesParameters && len(r.Parameters) == 0 {
 			t.Errorf("%s takes parameters Laravel's documentation doesn't name here", r.Name)
 		}
+	}
+}
+
+func readURIText(t testing.TB) func(uri string) string {
+	return func(uri string) string {
+		text, err := symbols.ReadURIText(uri)
+		if err != nil {
+			t.Fatalf("read %s: %v", uri, err)
+		}
+		return text
 	}
 }

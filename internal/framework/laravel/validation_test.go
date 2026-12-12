@@ -209,11 +209,11 @@ func validationFixture(t *testing.T) *ValidationRules {
 	idx.IndexFileWithSource(symbols.PathToURI(trait), validatesAttributesSource, symbols.SourceVendor)
 	idx.MarkReady()
 	read := func(uri string) string {
-		data, err := symbols.ReadURIText(uri)
+		text, err := symbols.ReadURIText(uri)
 		if err != nil {
 			t.Fatalf("read %s: %v", uri, err)
 		}
-		return string(data)
+		return text
 	}
 	ext := NewValidationExtensions(idx.GrammarOf)
 	ext.IndexFile(symbols.PathToURI(filepath.Join(root, "app/Providers/AppServiceProvider.php")), validationProvider)

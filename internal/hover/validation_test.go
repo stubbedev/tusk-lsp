@@ -54,19 +54,8 @@ class AppServiceProvider
 		ext.IndexFile(symbols.PathToURI(path), src)
 	}
 	idx.MarkReady()
-	read := func(uri string) string {
-		path, err := symbols.URIToPath(uri)
-		if err != nil {
-			t.Fatalf("path of %s: %v", uri, err)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read %s: %v", uri, err)
-		}
-		return string(data)
-	}
 	p := NewProvider(idx, nil, "laravel")
-	p.SetValidationRules(frameworklaravel.NewValidationRules(idx, ext, read))
+	p.SetValidationRules(frameworklaravel.NewValidationRules(idx, ext, readURIText(t)))
 
 	src := `<?php
 use Illuminate\Http\Request;
@@ -103,5 +92,15 @@ function store(Request $request)
 	p.framework = "none"
 	if h := p.GetHover("file:///store.php", src, at("max:")); h != nil && strings.Contains(h.Contents.Value, "validation rule") {
 		t.Errorf("outside a Laravel app a rule string is a string: %+v", h)
+	}
+}
+
+func readURIText(t testing.TB) func(uri string) string {
+	return func(uri string) string {
+		text, err := symbols.ReadURIText(uri)
+		if err != nil {
+			t.Fatalf("read %s: %v", uri, err)
+		}
+		return text
 	}
 }
