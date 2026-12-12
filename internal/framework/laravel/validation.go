@@ -205,7 +205,7 @@ func (v *ValidationRules) build(trait, ruleParser *symbols.Symbol, custom []Regi
 		c.byKey[ValidationRuleKey(r.Name)] = i
 	}
 	if ruleParser != nil {
-		for alias, target := range ruleAliases(v.read(ruleParser.URI)) {
+		for alias, target := range ruleAliases(v.read(ruleParser.URI), v.index.GrammarOf(ruleParser.URI)) {
 			if i, ok := c.byKey[ValidationRuleKey(target)]; ok {
 				c.byKey[ValidationRuleKey(alias)] = i
 			}
@@ -214,12 +214,12 @@ func (v *ValidationRules) build(trait, ruleParser *symbols.Symbol, custom []Regi
 	return c
 }
 
-func ruleAliases(src string) map[string]string {
+func ruleAliases(src string, grammars phpparser.GrammarRange) map[string]string {
 	if src == "" {
 		return nil
 	}
 	aliases := map[string]string{}
-	ast.Walk(phpparser.Parse(src, token.Latest), func(n ast.Node) bool {
+	ast.Walk(grammars.Parse(src), func(n ast.Node) bool {
 		method, ok := n.(*ast.Method)
 		if !ok {
 			return true
