@@ -163,27 +163,31 @@ func (w *ruleWalk) formRequest(class *ast.ClassDecl) {
 
 func (w *ruleWalk) methodRulesArg(call *ast.MethodCall) int {
 	name, ok := call.Name.(*ast.IdentifierExpr)
-	if !ok {
+	if !ok || len(call.Args.Args) == 0 {
 		return -1
 	}
+	return methodRulesPosition(strings.ToLower(name.Text(w.src)), func() string { return w.syn.ExprClass(call.Object) }, w.syn.IsSubtype)
+}
+
+// methodRulesPosition is the position of the rules argument of a call to
+// method, in lower case, on a receiver whose class receiver returns, or -1
+// when the call takes no rules. receiver is only asked once method is one
+// that may take them.
+func methodRulesPosition(method string, receiver func() string, isSubtype func(child, parent string) bool) int {
 	shift := 0
-	switch strings.ToLower(name.Text(w.src)) {
+	switch method {
 	case "validate":
 	case "validatewithbag":
 		shift = 1
 	default:
 		return -1
 	}
-	if len(call.Args.Args) == 0 {
-		return -1
-	}
-	class := w.syn.ExprClass(call.Object)
-	switch {
+	switch class := receiver(); {
 	case class == "":
 		return -1
-	case w.syn.IsSubtype(class, httpRequest):
+	case isSubtype(class, httpRequest):
 		return shift
-	case w.syn.IsSubtype(class, validatesRequests):
+	case isSubtype(class, validatesRequests):
 		return shift + 1
 	}
 	return -1
