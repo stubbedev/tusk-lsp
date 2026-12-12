@@ -481,17 +481,27 @@ func isGateName(tok lexer.Token, src string) bool {
 	return false
 }
 
+var gateClasses = []string{gateFacade, gateContract, `Illuminate\Auth\Access\Gate`, gateAlias}
+
+func isGateClass(class string) bool {
+	return isOneOf(strings.TrimPrefix(class, `\`), gateClasses)
+}
+
 func readPackageProvider(src string, grammars phpparser.GrammarRange) authOpen {
 	r, tree := newAuthReader("", src, grammars)
-	var open authOpen
+	open := authOpen{abilities: slices.ContainsFunc(r.file.Uses, func(use parser.UseNode) bool { return isGateClass(use.FullName) })}
 	ast.Walk(tree, func(n ast.Node) bool {
 		switch n := n.(type) {
-		case *ast.StaticCall:
-			method := ast.MethodName(r.src, n)
-			if r.isGate(n) {
+		case *ast.NamedType:
+			if isGateClass(r.resolveClass(n.Name)) {
 				open.abilities = true
 			}
-			if isOneOf(method, middlewareRegistrations) {
+		case *ast.ConstFetch:
+			if isGateClass(r.resolveClass(n.Name)) {
+				open.abilities = true
+			}
+		case *ast.StaticCall:
+			if isOneOf(ast.MethodName(r.src, n), middlewareRegistrations) {
 				open.middleware = true
 			}
 		case *ast.MethodCall:

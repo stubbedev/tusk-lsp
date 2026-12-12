@@ -12,6 +12,7 @@ import (
 	"github.com/Tusk-PHP/lsp/internal/composer"
 	"github.com/Tusk-PHP/lsp/internal/container"
 	frameworklaravel "github.com/Tusk-PHP/lsp/internal/framework/laravel"
+	"github.com/Tusk-PHP/lsp/internal/framework/laravel/blade"
 	"github.com/Tusk-PHP/lsp/internal/parser"
 	phpparser "github.com/Tusk-PHP/lsp/internal/php/parser"
 	"github.com/Tusk-PHP/lsp/internal/php/token"
@@ -193,8 +194,7 @@ function f(User $user) {
     Route::get('/', fn () => 1)->middleware('auht');
 }
 `
-	const packageProvider = "<?php\nnamespace Acme;\nuse Illuminate\\Support\\Facades\\Gate;\nclass AcmeServiceProvider {\n    public function boot() { %s }\n}\n"
-	installed := `{"packages": [{"name": "acme/pkg", "autoload": {"psr-4": {"Acme\\": "src/"}}, "install-path": "../acme/pkg", "extra": {"laravel": {"providers": ["Acme\\AcmeServiceProvider"]}}}]}`
+	const packageProvider = "<?php\nnamespace Acme;\nclass AcmeServiceProvider {\n    public function boot() { %s }\n}\n"
 	provider := func(extra string) map[string]string {
 		return map[string]string{"app/Providers/AuthServiceProvider.php": fmt.Sprintf(authProviderSrc, extra)}
 	}
@@ -218,13 +218,21 @@ function f(User $user) {
 		{"a policy extending a class that isn't indexed", authFixture{files: map[string]string{"app/Policies/PostPolicy.php": "<?php\nnamespace App\\Policies;\nclass PostPolicy extends \\Vendor\\BasePolicy {}\n"}}, false, true},
 		{"a package provider defining gates", authFixture{files: map[string]string{
 			"vendor/composer/installed.json":              installed,
-			"vendor/acme/pkg/src/AcmeServiceProvider.php": fmt.Sprintf(packageProvider, "Gate::define('edti-post', fn () => true);"),
+			"vendor/acme/pkg/src/AcmeServiceProvider.php": fmt.Sprintf(packageProvider, "\\Illuminate\\Support\\Facades\\Gate::define('edti-post', fn () => true);"),
 		}}, false, true},
 		{"a package provider aliasing middleware", authFixture{files: map[string]string{
 			"vendor/composer/installed.json":              installed,
 			"vendor/acme/pkg/src/AcmeServiceProvider.php": fmt.Sprintf(packageProvider, "$this->app['router']->aliasMiddleware('auht', X::class);"),
 		}}, true, false},
 		{"a package provider that can't be read", authFixture{files: map[string]string{"vendor/composer/installed.json": installed}}, false, false},
+		{"a package provider using the Gate contract by its full name", authFixture{files: map[string]string{
+			"vendor/composer/installed.json":              installed,
+			"vendor/acme/pkg/src/AcmeServiceProvider.php": fmt.Sprintf(packageProvider, "$this->app->resolving(function (\\Illuminate\\Contracts\\Auth\\Access\\Gate $gate) { Registrar::hook($gate); });"),
+		}}, false, true},
+		{"a package provider that never mentions the Gate", authFixture{files: map[string]string{
+			"vendor/composer/installed.json":              installed,
+			"vendor/acme/pkg/src/AcmeServiceProvider.php": fmt.Sprintf(packageProvider, "$this->app->singleton(Registrar::class);"),
+		}}, true, true},
 		{"no installed packages list", authFixture{drop: []string{"vendor/composer/installed.json"}}, false, false},
 		{"a vendor provider registered by hand", authFixture{files: map[string]string{"bootstrap/providers.php": "<?php\nreturn [\n    App\\Providers\\AuthServiceProvider::class,\n    Acme\\AcmeServiceProvider::class,\n];\n"}}, false, false},
 		{"a computed middleware alias", authFixture{files: map[string]string{"bootstrap/app.php": "<?php\nreturn Application::configure()->withMiddleware(function ($m) { $m->alias($aliases); })->create();\n"}}, true, false},
@@ -243,6 +251,65 @@ function f(User $user) {
 				t.Errorf("abilities reported %v (want %v), middleware reported %v (want %v): %v", abilities, tt.abilities, middleware, tt.middleware, findingTexts(src, got))
 			}
 		})
+	}
+}
+
+const installed = `{"packages": [{"name": "acme/pkg", "autoload": {"psr-4": {"Acme\\": "src/"}}, "install-path": "../acme/pkg", "extra": {"laravel": {"providers": ["Acme\\AcmeServiceProvider"]}}}]}`
+
+func TestUnknownAbilitiesQuietWithPermissionPackages(t *testing.T) {
+	php := authCheckUses + `
+function f(User $user) {
+    $user->can('edit articles');
+}
+`
+	view := blade.Compile("@can('edit articles')\n    <a>Edit</a>\n@endcan\n").PHP
+	spatie := `<?php
+namespace Acme;
+
+use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Support\ServiceProvider;
+
+class AcmeServiceProvider extends ServiceProvider
+{
+    public function register()
+    {
+        $this->callAfterResolving(Gate::class, function (Gate $gate, $app) {
+            if ($this->app['config']->get('permission.register_permission_check_method')) {
+                $app->get(PermissionRegistrar::class)->registerPermissions($gate);
+            }
+        });
+    }
+}
+`
+	bouncer := `<?php
+namespace Acme;
+
+use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Support\ServiceProvider;
+
+class AcmeServiceProvider extends ServiceProvider
+{
+    public function register()
+    {
+        $this->app->singleton(Bouncer::class, function ($app) {
+            return Bouncer::make()->withGate($app->make(Gate::class))->create();
+        });
+    }
+}
+`
+	for _, src := range []string{php, view} {
+		if got := findingTexts(src, checkAuthNames(t, authFixture{}, src)); !slices.Equal(got, []string{"unknown-ability edit articles"}) {
+			t.Fatalf("without a permission package the ability is unknown: %v", got)
+		}
+		for name, provider := range map[string]string{"spatie/laravel-permission": spatie, "silber/bouncer": bouncer} {
+			fx := authFixture{files: map[string]string{
+				"vendor/composer/installed.json":              installed,
+				"vendor/acme/pkg/src/AcmeServiceProvider.php": provider,
+			}}
+			if got := checkAuthNames(t, fx, src); len(got) != 0 {
+				t.Errorf("a provider hooking the Gate as %s does leaves abilities open: %v", name, findingTexts(src, got))
+			}
+		}
 	}
 }
 
