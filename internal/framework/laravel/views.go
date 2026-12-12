@@ -29,12 +29,14 @@ type Views struct {
 type viewCache struct {
 	nsMu    sync.Mutex
 	nsNames map[string][]string // namespace → its view names, once listed
+	nsURIs  map[string]bool     // the files of the views in nsNames
 	nsRegs  *Registrations      // what nsNames was listed from
 
 	mu     sync.RWMutex
 	loaded bool
 	views  []View
 	byName map[string]View
+	uris   map[string]bool // the files of views
 
 	knownOnce sync.Once
 	known     bool
@@ -58,17 +60,36 @@ func (v *Views) Invalidate() {
 
 // FilesChanged forgets the views read when one of paths, created, changed or
 // deleted, can change which views exist or where they are: a file under a
-// view directory, or the view and Livewire config.
+// view directory, or the view and Livewire config. A listed view whose file
+// is still there only changed its content, which keeps the list.
 func (v *Views) FilesChanged(paths []string) {
 	watched := append(v.watchedDirs(),
 		filepath.Join(v.rootPath, "config", "view.php"),
 		filepath.Join(v.rootPath, "config", "livewire.php"))
+	c := v.cache.Load()
 	for _, path := range paths {
-		if touchesAny(path, watched) {
+		if touchesAny(path, watched) && !c.listedFileExists(path) {
 			v.Invalidate()
 			return
 		}
 	}
+}
+
+func (c *viewCache) listedFileExists(path string) bool {
+	uri := symbols.PathToURI(path)
+	c.mu.RLock()
+	listed := c.uris[uri]
+	c.mu.RUnlock()
+	if !listed {
+		c.nsMu.Lock()
+		listed = c.nsURIs[uri]
+		c.nsMu.Unlock()
+	}
+	if !listed {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // watchedDirs are the directories a view can be created in, changed or
@@ -149,8 +170,10 @@ func (v *Views) load() *viewCache {
 	viewsPath := filepath.Join(v.rootPath, "resources", "views")
 	entries := collectViews(viewsPath)
 	byName := make(map[string]View, len(entries))
+	uris := make(map[string]bool, len(entries))
 	for _, view := range entries {
 		byName[view.Name] = view
+		uris[view.URI] = true
 	}
 
 	c.mu.Lock()
@@ -158,6 +181,7 @@ func (v *Views) load() *viewCache {
 	if !c.loaded {
 		c.views = entries
 		c.byName = byName
+		c.uris = uris
 		c.loaded = true
 	}
 	return c
@@ -262,6 +286,7 @@ func (v *Views) addFromDisk(name, base string) (string, bool) {
 			c.mu.Lock()
 			if _, ok := c.byName[name]; !ok {
 				c.byName[name] = view
+				c.uris[view.URI] = true
 				c.views = append(c.views, view)
 				sort.Slice(c.views, func(i, j int) bool { return c.views[i].Name < c.views[j].Name })
 			}
@@ -307,7 +332,7 @@ func (v *Views) namespaceNames(ns string) []string {
 	c.nsMu.Lock()
 	defer c.nsMu.Unlock()
 	if c.nsRegs != regs || c.nsNames == nil {
-		c.nsNames, c.nsRegs = map[string][]string{}, regs
+		c.nsNames, c.nsURIs, c.nsRegs = map[string][]string{}, map[string]bool{}, regs
 	}
 	if names, ok := c.nsNames[ns]; ok {
 		return names
@@ -316,6 +341,7 @@ func (v *Views) namespaceNames(ns string) []string {
 	var names []string
 	for _, dir := range v.namespaceDirs(ns) {
 		for _, view := range collectViews(dir) {
+			c.nsURIs[view.URI] = true
 			if !strings.Contains(view.Name, "::") && !seen[view.Name] {
 				seen[view.Name] = true
 				names = append(names, ns+"::"+view.Name)

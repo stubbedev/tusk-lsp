@@ -124,6 +124,47 @@ func TestViewNamesFollowViewsCreatedAndDeleted(t *testing.T) {
 	}
 }
 
+func TestViewNamesSurviveAContentChangeOfAListedView(t *testing.T) {
+	root := t.TempDir()
+	saved := writeFixture(t, root, "resources/views/welcome.blade.php", "<h1>Hi</h1>")
+	v := NewViews(root)
+	if names := v.ViewNames(""); !slices.Equal(names, []string{"welcome"}) {
+		t.Fatalf("the fixture's views are listed: %v", names)
+	}
+
+	writeFixture(t, root, "resources/views/orders/show.blade.php", "<p>Order</p>")
+	writeFixture(t, root, "resources/views/welcome.blade.php", "<h1>Hello</h1>")
+	v.FilesChanged([]string{saved})
+	if names := v.ViewNames(""); !slices.Equal(names, []string{"welcome"}) {
+		t.Fatalf("a saved view keeps the list instead of walking the views again: %v", names)
+	}
+
+	if err := os.Remove(saved); err != nil {
+		t.Fatal(err)
+	}
+	v.FilesChanged([]string{saved})
+	if names := v.ViewNames(""); !slices.Equal(names, []string{"orders.show"}) {
+		t.Fatalf("a deleted listed view refreshes the list: %v", names)
+	}
+}
+
+func TestNamespacedViewNamesSurviveAContentChangeOfAListedView(t *testing.T) {
+	root, providers := providersFixture(t)
+	v := NewViews(root)
+	v.SetProviders(providers)
+	want := []string{"courier::components.badge", "courier::mail.welcome"}
+	if names := v.ViewNames("courier::"); !slices.Equal(names, want) {
+		t.Fatalf("the fixture's namespaced views are listed: %v", names)
+	}
+
+	writeFixture(t, root, "packages/courier/views/mail/goodbye.blade.php", "<p>Bye</p>")
+	saved := writeFixture(t, root, "packages/courier/views/mail/welcome.blade.php", "<p>Welcome back</p>")
+	v.FilesChanged([]string{saved})
+	if names := v.ViewNames("courier::"); !slices.Equal(names, want) {
+		t.Fatalf("a saved namespaced view keeps the list: %v", names)
+	}
+}
+
 func TestViewNamesFollowAProviderNamespaceDirectory(t *testing.T) {
 	root, providers := providersFixture(t)
 	v := NewViews(root)
