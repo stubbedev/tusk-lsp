@@ -31,6 +31,9 @@ type AuthName struct {
 	// ModelParam is the model parameter of a `can:` middleware, the text
 	// after the ability.
 	ModelParam string
+	// Lookup is set when the call asks whether the ability is defined
+	// (Gate::has) instead of checking it.
+	Lookup bool
 }
 
 type calleeShape uint8
@@ -59,7 +62,8 @@ const (
 )
 
 var (
-	gateCheckMethods  = []string{"allows", "denies", "check", "any", "authorize", "inspect", "has", "raw"}
+	gateLookupMethods = []string{"has"}
+	gateCheckMethods  = append([]string{"allows", "denies", "check", "any", "authorize", "inspect", "raw"}, gateLookupMethods...)
 	routeMiddleware   = []string{"middleware", "withoutMiddleware"}
 	routeAbility      = []string{"can"}
 	routeAttributeOns = []string{`Illuminate\Routing\Route`, `Illuminate\Routing\RouteRegistrar`}
@@ -153,6 +157,7 @@ func authName(kind AuthNameKind, arg ast.CallArg) (AuthName, bool) {
 	name := AuthName{Kind: kind, Name: arg.Text, Partial: arg.Partial, Quote: arg.Quote}
 	if kind == AbilityName {
 		name.Model = arg.Arg(arg.Index + 1)
+		name.Lookup = isOneOf(arg.Method, gateLookupMethods)
 		return name, true
 	}
 	alias, _, hasParams := strings.Cut(arg.Text, middlewareParamsStart)

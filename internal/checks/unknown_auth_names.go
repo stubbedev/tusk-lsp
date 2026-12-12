@@ -102,7 +102,7 @@ func (c *authNameCheck) literal(call ast.Expr, lit *ast.Literal) {
 		return
 	}
 	name, ok := c.rule.Names.AuthName(c.file, arg)
-	if !ok {
+	if !ok || name.Lookup {
 		return
 	}
 	auth := c.rule.Authorization

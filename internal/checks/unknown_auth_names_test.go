@@ -313,6 +313,17 @@ class AcmeServiceProvider extends ServiceProvider
 	}
 }
 
+func TestUnknownAbilitiesSkipGateHas(t *testing.T) {
+	src := authCheckUses + `
+if (Gate::has('viewPulse')) {}
+Gate::has(['viewHorizon', 'viewTelescope']);
+Gate::raw('nope-raw');
+`
+	if got := findingTexts(src, checkAuthNames(t, authFixture{}, src)); !slices.Equal(got, []string{"unknown-ability nope-raw"}) {
+		t.Errorf("Gate::has asks whether an ability is defined: %v", got)
+	}
+}
+
 func TestUnknownAuthNamesWithAKernelInsteadOfDefaults(t *testing.T) {
 	src := authCheckUses + "Route::get('/', fn () => 1)->middleware(['admin', 'auth', 'web']);\n"
 	fx := authFixture{

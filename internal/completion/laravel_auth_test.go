@@ -67,6 +67,7 @@ func TestLaravelAbilityCompletion(t *testing.T) {
 	tests := []struct{ name, src string }{
 		{"Gate facade", authUses + "Gate::allows('‸');"},
 		{"Gate facade denies", authUses + "Gate::denies('vi‸');"},
+		{"Gate facade has", authUses + "Gate::has('‸');"},
 		{"Gate any with an array", authUses + "Gate::any(['view-dashboard', '‸']);"},
 		{"Gate contract", authUses + "app(\\Illuminate\\Contracts\\Auth\\Access\\Gate::class)->check('‸');"},
 		{"user can", authUses + "function f(User $user) { $user->can('‸'); }"},
