@@ -20,14 +20,16 @@ const validatorFacade = `Illuminate\Support\Facades\Validator`
 // again and dropped when it is removed. A nil *ValidationExtensions has
 // none.
 type ValidationExtensions struct {
-	mu      sync.Mutex
-	files   map[string][]Registration
-	version uint64
+	grammarOf func(uri string) phpparser.GrammarRange
+	mu        sync.Mutex
+	files     map[string][]Registration
+	version   uint64
 }
 
-// NewValidationExtensions returns an empty set of extensions.
-func NewValidationExtensions() *ValidationExtensions {
-	return &ValidationExtensions{files: map[string][]Registration{}}
+// NewValidationExtensions returns an empty set of extensions, reading each
+// file in the grammars grammarOf gives for it.
+func NewValidationExtensions(grammarOf func(uri string) phpparser.GrammarRange) *ValidationExtensions {
+	return &ValidationExtensions{grammarOf: grammarOf, files: map[string][]Registration{}}
 }
 
 // IndexFile reads the rules a file registers; an empty source removes the
@@ -36,7 +38,10 @@ func (e *ValidationExtensions) IndexFile(uri, source string) {
 	if e == nil {
 		return
 	}
-	found := validationExtensionsIn(uri, source)
+	var found []Registration
+	if source != "" {
+		found = validationExtensionsIn(uri, source, e.grammarOf(uri))
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	old, had := e.files[uri]
@@ -85,11 +90,11 @@ func (e *ValidationExtensions) snapshot() (uint64, []Registration) {
 	return e.version, all
 }
 
-func validationExtensionsIn(uri, src string) []Registration {
-	if !namesValidatorExtension(src) {
+func validationExtensionsIn(uri, src string, grammars phpparser.GrammarRange) []Registration {
+	if !namesValidatorExtension(src, grammars.Newest()) {
 		return nil
 	}
-	file := phpparser.Parse(src, token.Latest)
+	file := grammars.Parse(src)
 	starts := lineStarts(src)
 	names := fileNames{uses: map[string]string{}}
 	var found []Registration
@@ -122,11 +127,11 @@ func validationExtensionsIn(uri, src string) []Registration {
 	return found
 }
 
-func namesValidatorExtension(src string) bool {
+func namesValidatorExtension(src string, version token.Version) bool {
 	if !mentionsExtend(src) {
 		return false
 	}
-	for _, t := range lexer.Lex(src, token.Latest) {
+	for _, t := range lexer.Lex(src, version) {
 		if t.Kind == token.Identifier && isExtend(t.Text(src)) {
 			return true
 		}

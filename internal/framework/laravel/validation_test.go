@@ -112,7 +112,7 @@ func extensionNames(e *ValidationExtensions) string {
 }
 
 func TestValidationExtensions(t *testing.T) {
-	e := NewValidationExtensions()
+	e := NewValidationExtensions(latestGrammar)
 	e.IndexFile("file:///app/Providers/AppServiceProvider.php", validationProvider)
 	if got := extensionNames(e); got != "Postcode greater_than_field iban phone_number" {
 		t.Errorf("validation rules: %q", got)
@@ -215,7 +215,7 @@ func validationFixture(t *testing.T) *ValidationRules {
 		}
 		return string(data)
 	}
-	ext := NewValidationExtensions()
+	ext := NewValidationExtensions(idx.GrammarOf)
 	ext.IndexFile(symbols.PathToURI(filepath.Join(root, "app/Providers/AppServiceProvider.php")), validationProvider)
 	return NewValidationRules(idx, ext, read)
 }
@@ -467,7 +467,7 @@ func validationRulesFrom(t *testing.T, traitSource string, read func(string) str
 	idx := symbols.NewIndex()
 	idx.IndexFileWithSource("file:///vendor/laravel/framework/src/Illuminate/Validation/Concerns/ValidatesAttributes.php", traitSource, symbols.SourceVendor)
 	idx.MarkReady()
-	ext := NewValidationExtensions()
+	ext := NewValidationExtensions(idx.GrammarOf)
 	for uri, src := range extensions {
 		ext.IndexFile(uri, src)
 	}
@@ -553,5 +553,19 @@ func TestValidationRuleSlotAt(t *testing.T) {
 		if slot, ok := ValidationRuleSlotAt(src, tree, at, syn); ok {
 			t.Errorf("%s: %+v", name, slot)
 		}
+	}
+}
+
+func TestValidationExtensionsReadEachFileInItsGrammar(t *testing.T) {
+	src := "<?php\n#[Foo] Illuminate\\Support\\Facades\\Validator::extend('attributed', fn () => true);\nIlluminate\\Support\\Facades\\Validator::extend('plain', fn () => true);\n"
+	e := NewValidationExtensions(func(uri string) phpparser.GrammarRange {
+		if uri == "file:///php74.php" {
+			return phpparser.OnlyGrammar(token.PHP74)
+		}
+		return phpparser.OnlyGrammar(token.Latest)
+	})
+	e.IndexFile("file:///php74.php", src)
+	if got := extensionNames(e); got != "plain" {
+		t.Errorf("in PHP 7.4 `#[` starts a comment: %q", got)
 	}
 }

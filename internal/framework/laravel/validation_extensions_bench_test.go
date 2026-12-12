@@ -32,7 +32,7 @@ func BenchmarkValidationExtensionsScan(b *testing.B) {
 		b.SetBytes(int64(size))
 		b.ReportAllocs()
 		for b.Loop() {
-			e := NewValidationExtensions()
+			e := NewValidationExtensions(latestGrammar)
 			for _, src := range sources {
 				e.IndexFile("file:///f.php", src)
 			}

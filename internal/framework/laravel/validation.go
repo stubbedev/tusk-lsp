@@ -153,7 +153,7 @@ func (v *ValidationRules) current() *validationCatalog {
 func (v *ValidationRules) build(trait *symbols.Symbol, custom []Registration) *validationCatalog {
 	c := &validationCatalog{byKey: map[string]int{}}
 	if trait != nil {
-		required := requiredParameters(v.read(trait.URI))
+		required := requiredParameters(v.read(trait.URI), v.index.GrammarOf(trait.URI))
 		for _, m := range trait.Children {
 			suffix, ok := strings.CutPrefix(m.Name, "validate")
 			if m.Kind != symbols.KindMethod || !ok || suffix == "" {
@@ -198,12 +198,12 @@ func firstLine(s string) string {
 	return strings.TrimSpace(line)
 }
 
-func requiredParameters(src string) map[string]int {
+func requiredParameters(src string, grammars phpparser.GrammarRange) map[string]int {
 	if src == "" {
 		return nil
 	}
 	required := map[string]int{}
-	ast.Walk(phpparser.Parse(src, token.Latest), func(n ast.Node) bool {
+	ast.Walk(grammars.Parse(src), func(n ast.Node) bool {
 		call, ok := n.(*ast.MethodCall)
 		if !ok || len(call.Args.Args) != 3 {
 			return true

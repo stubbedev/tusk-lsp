@@ -70,7 +70,7 @@ func validationProvider(t testing.TB) *Provider {
 	t.Helper()
 	root := t.TempDir()
 	idx := symbols.NewIndex()
-	ext := frameworklaravel.NewValidationExtensions()
+	ext := frameworklaravel.NewValidationExtensions(idx.GrammarOf)
 	idx.RegisterBuiltins()
 	for rel, src := range validationStubs {
 		path := filepath.Join(root, filepath.FromSlash(rel))
@@ -279,7 +279,7 @@ func TestValidationRulesFromTheInstalledFramework(t *testing.T) {
 		}
 		return string(data)
 	}
-	rules := frameworklaravel.NewValidationRules(idx, frameworklaravel.NewValidationExtensions(), read)
+	rules := frameworklaravel.NewValidationRules(idx, frameworklaravel.NewValidationExtensions(idx.GrammarOf), read)
 	if n := len(rules.All()); n < 100 {
 		t.Errorf("%d built-in rules", n)
 	}
